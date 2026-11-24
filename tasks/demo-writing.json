@@ -1,0 +1,15 @@
+{
+  "id": "demo-writing",
+  "title": "Демо Writing",
+  "pack": "Тест интерфейса · не пробник",
+  "order": 3,
+  "skill": "writing",
+  "source": "Собственное демо, не Cambridge",
+  "pdf": "demo.pdf",
+  "page_range": [4, 4],
+  "minutes": 3,
+  "groups": [
+    {"label": "Task 1", "page": 4, "key": "task1", "type": "essay", "min_words": 30},
+    {"label": "Task 2", "page": 4, "key": "task2", "type": "essay", "min_words": 40}
+  ]
+}
