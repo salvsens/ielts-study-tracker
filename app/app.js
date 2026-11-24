@@ -372,10 +372,11 @@ async function showStats() {
   document.title = "Прогресс";
   const s = await (await fetch("/api/stats")).json();
   const t = s.totals;
+  const planEnded = !s.current && t.weeks_closed === t.weeks_total;
   const week = s.current || s.first_week;
   const weekTitle = s.current
     ? `Неделя ${week.week} из ${t.weeks_total} · ${week.phase}${week.mock ? " · пробник" : ""}`
-    : `План начнётся ${week.start}`;
+    : planEnded ? "План завершён" : `План начнётся ${week.start}`;
 
   const tiles = el("div", { class: "tiles" },
     tile("Недель пройдено", `${t.weeks_closed} из ${t.weeks_total}`),
@@ -428,7 +429,8 @@ async function showStats() {
     el("p", { class: "muted" }, `На ${s.today}. Данные из progress/, plan/ и vocab/.`),
     s.warnings.length ? el("div", { class: "notice" }, s.warnings.map((w) => el("div", {}, w))) : "",
     tiles,
-    el("section", { class: "card" }, el("h2", {}, weekTitle), tasks),
+    el("section", { class: "card" }, el("h2", {}, weekTitle),
+      planEnded ? el("p", { class: "muted" }, "Следующую неделю можно добавить в plan/schedule.csv.") : tasks),
     el("section", { class: "card" }, el("h2", {}, "Занятия по неделям"),
       el("p", { class: "muted" }, "Сколько занятий из трёх сделано. Светлый столбик — неделя ещё идёт."),
       weekChart(s.weeks)),
