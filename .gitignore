@@ -11,13 +11,13 @@ desktop.ini
 __pycache__/
 *.pyc
 .venv/
-.claude/settings.local.json
+/.claude/
 .env
 .env.*
 
 # Учебники, раздатка и аудио
-/resources/books/
-/resources/lms/
+/resources/*
+!/resources/.gitkeeper
 *.pdf
 !/tasks/demo.pdf
 *.epub
