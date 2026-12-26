@@ -66,6 +66,22 @@ function formatTime(ms) {
 }
 
 let pdfLibrary = null;
+const pdfCache = new Map();
+let viewCleanups = [];
+
+function onViewCleanup(fn) {
+  viewCleanups.push(fn);
+}
+
+function runViewCleanups() {
+  while (viewCleanups.length) {
+    try { viewCleanups.pop()(); } catch {}
+  }
+}
+
+function isEditableTarget(target) {
+  return Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
+}
 
 function loadPdfLibrary() {
   pdfLibrary ||= import("/vendor/pdf.min.mjs").then((lib) => {
@@ -73,6 +89,86 @@ function loadPdfLibrary() {
     return lib;
   });
   return pdfLibrary;
+}
+
+function openPdfDocument(pdfName) {
+  if (!pdfCache.has(pdfName)) {
+    const promise = loadPdfLibrary()
+      .then((lib) => lib.getDocument({ url: `/books/${encodeURIComponent(pdfName)}` }).promise)
+      .catch((error) => {
+        pdfCache.delete(pdfName);
+        throw error;
+      });
+    pdfCache.set(pdfName, promise);
+  }
+  return pdfCache.get(pdfName);
+}
+
+// Перетаскиваемый разделитель между PDF и правой панелью
+function createSplit(pdfPane, aside, modeKey) {
+  const storageKey = `ielts:split:${modeKey}`;
+  try {
+    const saved = Number(localStorage.getItem(storageKey));
+    if (saved >= 280 && saved <= 1000) aside.style.width = `${saved}px`;
+  } catch {}
+
+  const handle = el("div", {
+    class: "splitter",
+    role: "separator",
+    "aria-orientation": "vertical",
+    "aria-label": "Изменить ширину панели",
+    title: "Потяни, чтобы изменить ширину (двойной клик — сбросить)",
+    tabindex: 0,
+  });
+  const split = el("div", { class: "split" }, pdfPane, handle, aside);
+
+  const clampWidth = (px) => {
+    const max = Math.max(320, Math.round(split.getBoundingClientRect().width * 0.72));
+    return Math.max(280, Math.min(max, Math.round(px)));
+  };
+  const applyWidth = (px, persist) => {
+    const clamped = clampWidth(px);
+    aside.style.width = `${clamped}px`;
+    if (persist) {
+      try { localStorage.setItem(storageKey, String(clamped)); } catch {}
+    }
+  };
+
+  let dragging = false;
+  handle.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    dragging = true;
+    handle.classList.add("dragging");
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (!dragging || !event.isPrimary) return;
+    const rect = split.getBoundingClientRect();
+    applyWidth(rect.right - event.clientX, false);
+  });
+  const stopDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove("dragging");
+    const width = aside.getBoundingClientRect().width;
+    if (width >= 280) {
+      try { localStorage.setItem(storageKey, String(Math.round(width))); } catch {}
+    }
+  };
+  handle.addEventListener("pointerup", stopDrag);
+  handle.addEventListener("lostpointercapture", stopDrag);
+  handle.addEventListener("dblclick", () => {
+    aside.style.width = "";
+    try { localStorage.removeItem(storageKey); } catch {}
+  });
+  handle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const delta = event.key === "ArrowLeft" ? 30 : -30;
+    applyWidth(aside.getBoundingClientRect().width + delta, true);
+  });
+  return split;
 }
 
 // Показывает только страницы задания: до ключей в книге отсюда не долистать
@@ -86,6 +182,10 @@ function createPdfPane(task) {
   let zoom = 1;
   let generation = 0;
   let areaMode = false;
+  let returnScroll = null;
+  let lastPaneWidth = 0;
+  let resizeTimer = null;
+  let destroyed = false;
   const key = (page) => `ielts:pdf-marks:${task.pdf}:${page}`;
   function marks(page) {
     try { return JSON.parse(localStorage.getItem(key(page))) || []; }
@@ -182,18 +282,19 @@ function createPdfPane(task) {
   }
 
   async function draw(number) {
-    if (!book || drawn.has(number)) return;
+    if (!book || destroyed || drawn.has(number)) return;
     drawn.add(number);
     const version = generation;
     const page = await book.getPage(number);
-    const width = (pane.clientWidth - 24) * zoom;
+    if (destroyed || version !== generation) return;
+    const width = Math.max(200, (pane.clientWidth - 24) * zoom);
     const base = page.getViewport({ scale: 1 });
     const ratio = window.devicePixelRatio || 1;
     const viewport = page.getViewport({ scale: (width / base.width) * ratio });
     const canvas = el("canvas", { width: viewport.width, height: viewport.height });
     canvas.style.width = `${width}px`;
     await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-    if (version !== generation) return;
+    if (destroyed || version !== generation) return;
     const holder = holders.get(number);
     const text = el("div", { class: "pdf-text" });
     const cssViewport = page.getViewport({ scale: width / base.width });
@@ -215,12 +316,12 @@ function createPdfPane(task) {
   }, { root: pane, rootMargin: "400px" });
 
   function resize() {
-    const width = (pane.clientWidth - 24) * zoom;
+    const width = Math.max(200, (pane.clientWidth - 24) * zoom);
     for (const holder of holders.values()) holder.style.width = `${width}px`;
   }
 
-  function setZoom(next) {
-    zoom = Math.min(2.5, Math.max(0.6, next));
+  function rerender(preserveScroll = false) {
+    const ratio = preserveScroll && pane.scrollHeight ? pane.scrollTop / pane.scrollHeight : null;
     generation++;
     drawn.clear();
     resize();
@@ -228,25 +329,80 @@ function createPdfPane(task) {
       observer.unobserve(holder);
       observer.observe(holder);
     }
+    if (ratio !== null && pane.scrollHeight) pane.scrollTop = ratio * pane.scrollHeight;
   }
+
+  function setZoom(next) {
+    zoom = Math.min(2.5, Math.max(0.6, next));
+    rerender(true);
+  }
+
+  const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+    const width = pane.clientWidth;
+    if (!book || destroyed || !width || Math.abs(width - lastPaneWidth) < 8) return;
+    lastPaneWidth = width;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (!destroyed) rerender(true); }, 120);
+  }) : null;
+
+  const onKeydown = (event) => {
+    if (destroyed || !pane.isConnected) return;
+    if (event.code !== "KeyH" || event.ctrlKey || event.metaKey || event.altKey || isEditableTarget(event.target)) return;
+    const selection = window.getSelection();
+    if (!selection.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (!pages.contains(range.startContainer) || !pages.contains(range.endContainer)) return;
+    event.preventDefault();
+    markText();
+  };
+  document.addEventListener("keydown", onKeydown);
 
   for (let number = first; number <= last; number++) {
     const holder = el("div", { class: "pdf-page", "data-page": String(number) }, "Страница загружается…");
     enableArea(holder, number);
+    holder.addEventListener("click", (event) => {
+      if (!event.altKey) return;
+      const list = marks(number);
+      if (!list.length) return;
+      const box = holder.getBoundingClientRect();
+      const px = ((event.clientX - box.left) / box.width) * 100;
+      const py = ((event.clientY - box.top) / box.height) * 100;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const hit = list[i].some(([x, y, w, h]) => px >= x && px <= x + w && py >= y && py <= y + h);
+        if (hit) {
+          event.preventDefault();
+          storeMarks(number, [...list.slice(0, i), ...list.slice(i + 1)]);
+          notice.textContent = "Пометка снята";
+          return;
+        }
+      }
+    });
     holders.set(number, holder);
     pages.append(holder);
   }
 
+  const backBtn = el("button", {
+    type: "button",
+    hidden: true,
+    title: "Вернуться к месту чтения, откуда перешёл по ссылке",
+    onclick() {
+      if (returnScroll === null) return;
+      const current = pane.scrollTop;
+      pane.scrollTop = returnScroll;
+      returnScroll = current;
+    },
+  }, "↩ Назад");
+
   pane.append(
-    el("div", { class: "pdf-zoom" }, notice,
-      el("button", { type: "button", onmousedown: e => e.preventDefault(), onclick: markText }, "Выделить текст"),
+    el("div", { class: "pdf-zoom" }, notice, backBtn,
+      el("button", { type: "button", title: "Выделить выбранные слова (клавиша H)", onmousedown: e => e.preventDefault(), onclick: markText }, "Выделить текст"),
       el("button", { type: "button", "aria-pressed": "false", onclick(event) {
         areaMode = !areaMode;
         pane.classList.toggle("area-mode", areaMode);
         event.currentTarget.setAttribute("aria-pressed", String(areaMode));
         notice.textContent = areaMode ? "Обведи фрагмент" : "";
       } }, "Область"),
-      el("button", { type: "button", title: "Снять последнюю пометку на видимой странице", onclick() {
+      el("button", { type: "button", title: "Снять последнюю пометку (Alt+клик по пометке — удалить конкретную)", onclick() {
         const top = pane.getBoundingClientRect().top;
         const bottom = pane.getBoundingClientRect().bottom;
         const visible = [...holders].map(([n,h]) => {
@@ -264,16 +420,39 @@ function createPdfPane(task) {
 
   async function open() {
     try {
-      const lib = await loadPdfLibrary();
-      book = await lib.getDocument({ url: `/books/${encodeURIComponent(task.pdf)}`, disableRange: true }).promise;
+      book = await openPdfDocument(task.pdf);
+      if (destroyed) return;
+      lastPaneWidth = pane.clientWidth;
       resize();
       holders.forEach((holder) => observer.observe(holder));
+      resizeObserver?.observe(pane);
     } catch {
-      pages.replaceChildren(el("p", { class: "pdf-error" }, `Не удалось открыть ${task.pdf}. Проверь, что файл лежит в resources/books/.`));
+      if (!destroyed) {
+        pages.replaceChildren(el("p", { class: "pdf-error" }, `Не удалось открыть ${task.pdf}. Проверь, что файл лежит в resources/books/.`));
+      }
     }
   }
 
-  return { pane, open, show: (number) => holders.get(number)?.scrollIntoView({ block: "start" }) };
+  function show(number) {
+    const holder = holders.get(number);
+    if (!holder) return;
+    const prev = pane.scrollTop;
+    holder.scrollIntoView({ block: "start" });
+    if (Math.abs(pane.scrollTop - prev) > 80) {
+      returnScroll = prev;
+      backBtn.hidden = false;
+    }
+  }
+
+  function destroy() {
+    destroyed = true;
+    clearTimeout(resizeTimer);
+    observer.disconnect();
+    resizeObserver?.disconnect();
+    document.removeEventListener("keydown", onKeydown);
+  }
+
+  return { pane, open, show, destroy };
 }
 
 async function showIndex() {
@@ -591,6 +770,7 @@ function showStart(task, state) {
 }
 
 function showDone(task, state) {
+  runViewCleanups();
   root.replaceChildren(el("main", { class: "page" },
     el("h1", {}, "Ответы сохранены"),
     el("div", { class: "card" },
@@ -607,6 +787,7 @@ function showDone(task, state) {
 }
 
 function showWork(task, state, files = []) {
+  runViewCleanups();
   document.title = task.title;
   const timer = el("div", { class: "timer" }, "--:--");
   const notice = el("div", { class: "notice", hidden: true });
@@ -804,11 +985,12 @@ function showWork(task, state, files = []) {
   }
 
   bar.append(timer, submit);
+  const aside = el("aside", { class: `answers${task.skill === "writing" ? " wide" : ""}` },
+    jumps.length ? el("p", { class: "group-head" }, jumps) : "",
+    groups);
   root.replaceChildren(el("div", { class: "work" }, bar, notice,
-    el("div", { class: "split" }, pdf.pane,
-      el("aside", { class: `answers${task.skill === "writing" ? " wide" : ""}` },
-        jumps.length ? el("p", { class: "group-head" }, jumps) : "",
-        groups))));
+    createSplit(pdf.pane, aside, task.skill === "writing" ? "writing" : "test")));
+  onViewCleanup(() => pdf.destroy());
   pdf.open();
 
   if (state.finishedAt && !state.submitted) {
@@ -926,7 +1108,7 @@ function lessonFields(task) {
 // Страницы книги поверх занятия: открыть вопросы и вернуться к транскрипту на том же месте
 function showPages(pdfName, range, title) {
   const pdf = createPdfPane({ pdf: pdfName, page_range: range });
-  const dialog = el("dialog", { class: "pages-dialog", onclose: () => dialog.remove() },
+  const dialog = el("dialog", { class: "pages-dialog", onclose: () => { pdf.destroy(); dialog.remove(); } },
     el("div", { class: "group-head" },
       el("strong", {}, title),
       el("button", { type: "button", onclick: () => dialog.close() }, "Закрыть (Esc)")),
@@ -1083,6 +1265,7 @@ function showLessonStart(task, state) {
 }
 
 function showLesson(task, state) {
+  runViewCleanups();
   document.title = task.title;
   const index = Math.min(state.step || 0, task.steps.length - 1);
   const step = task.steps[index];
@@ -1185,8 +1368,9 @@ function showLesson(task, state) {
   const bar = el("div", { class: "bar" }, el("div", { class: "title" }, task.title), el("a", { href: "/" }, "К списку"));
   if (step.pages) {
     const pdf = createPdfPane({ pdf: step.pdf || task.pdf, page_range: step.pages });
-    root.replaceChildren(el("div", { class: "work" }, bar, notice,
-      el("div", { class: "split" }, pdf.pane, el("aside", { class: "answers wide" }, panel))));
+    const aside = el("aside", { class: "answers wide" }, panel);
+    root.replaceChildren(el("div", { class: "work" }, bar, notice, createSplit(pdf.pane, aside, "lesson")));
+    onViewCleanup(() => pdf.destroy());
     pdf.open();
   } else {
     root.replaceChildren(el("div", { class: "lesson-plain" }, bar, notice, el("main", { class: "page" }, panel)));

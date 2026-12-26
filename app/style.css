@@ -209,6 +209,17 @@ th { color: var(--muted); font-weight: 600; }
 }
 .answers.wide { width: 46%; }
 
+.splitter {
+  background: var(--line);
+  cursor: col-resize;
+  flex: none;
+  position: relative;
+  touch-action: none;
+  width: 5px;
+}
+.splitter:hover, .splitter.dragging { background: var(--accent); }
+.splitter + .answers { border-left: 0; }
+
 .group { margin-bottom: 24px; }
 .group-head { align-items: center; display: flex; gap: 8px; justify-content: space-between; margin-bottom: 8px; }
 .group-head h2 { margin: 0; }
@@ -279,7 +290,8 @@ textarea {
   .work { height: auto; min-height: 100vh; }
   .split { flex-direction: column; }
   .pdf { flex: none; height: 60vh; }
-  .answers, .answers.wide { border-left: 0; border-top: 1px solid var(--line); width: 100%; }
+  .splitter { display: none; }
+  .answers, .answers.wide { border-left: 0; border-top: 1px solid var(--line); width: 100% !important; }
 }
 
 .pdf-page { position: relative; isolation: isolate; }
