@@ -20,9 +20,9 @@
   --btn-primary-hover: #332e2a;
   --btn-primary-text: #faf9f6;
 
-  --bar-neutral: rgba(28, 25, 23, 0.18);
-  --bar-full: rgba(28, 25, 23, 0.34);
-  --bar-track: rgba(28, 25, 23, 0.06);
+  --bar-neutral: rgba(28, 25, 23, 0.34);
+  --bar-full: rgba(28, 25, 23, 0.50);
+  --bar-track: rgba(28, 25, 23, 0.07);
 
   --ok: #15803d;
   --ok-bg: rgba(21, 128, 61, 0.10);
@@ -57,9 +57,9 @@
     --btn-primary-hover: #ffffff;
     --btn-primary-text: #141415;
 
-    --bar-neutral: rgba(237, 237, 237, 0.18);
-    --bar-full: rgba(237, 237, 237, 0.34);
-    --bar-track: rgba(237, 237, 237, 0.06);
+    --bar-neutral: rgba(237, 237, 237, 0.42);
+    --bar-full: rgba(237, 237, 237, 0.56);
+    --bar-track: rgba(237, 237, 237, 0.07);
 
     --ok: #4cc38a;
     --ok-bg: rgba(76, 195, 138, 0.12);
@@ -489,7 +489,7 @@ td.num, th.num {
 }
 .hbar.lead, .hbar-row.active .hbar { background: var(--accent); }
 .hbar-value {
-  color: var(--muted);
+  color: var(--text-2);
   flex: none;
   font-family: var(--font-mono);
   font-size: 12px;
