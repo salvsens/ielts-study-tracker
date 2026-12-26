@@ -469,6 +469,7 @@ function createPdfPane(task) {
 }
 
 async function showIndex() {
+  runViewCleanups();
   document.title = "Задания IELTS";
   const tasks = await (await fetch("/api/tasks")).json();
   const packs = new Map();
@@ -476,18 +477,207 @@ async function showIndex() {
     if (!packs.has(task.pack)) packs.set(task.pack, []);
     packs.get(task.pack).push(task);
   }
-  const cards = [...packs].map(([pack, rows]) =>
-    el("section", { class: "card" }, el("h2", {}, pack), rows.map((task) =>
-      el("div", { class: "task-row" },
-        el("a", { href: `/?id=${task.id}` }, task.title),
-        el("span", { class: "muted" }, [
-          task.kind === "lesson" ? `занятие · ${task.minutes || 55} мин · ` : "",
-          task.done.length ? `сдано: ${task.done.length}` : "не сдано",
-        ].join(""))))));
+  const totalPending = tasks.filter((t) => !t.done.length).length;
+  let filter = "all";
+  try {
+    if (localStorage.getItem("ielts:index-filter") === "pending") filter = "pending";
+  } catch {}
+
+  const listWrap = el("div");
+  const renderRow = (task) => {
+    const latest = task.done[task.done.length - 1];
+    return el("div", { class: "task-row" },
+      el("a", { href: `/?id=${task.id}` }, task.title),
+      el("span", { class: "muted task-meta" },
+        task.kind === "lesson" ? `занятие · ${task.minutes || 55} мин · ` : "",
+        latest
+          ? el("a", { href: `/?view=answer&file=${encodeURIComponent(latest)}`, title: "Открыть сохранённые ответы" }, `сдано: ${task.done.length}`)
+          : "не сдано"));
+  };
+
+  function renderList() {
+    const cards = [];
+    let packIdx = 0;
+    for (const [pack, allRows] of packs) {
+      const rows = filter === "pending" ? allRows.filter((t) => !t.done.length) : allRows;
+      if (!rows.length) {
+        packIdx++;
+        continue;
+      }
+      const doneCount = allRows.filter((t) => t.done.length).length;
+      const allDone = doneCount === allRows.length;
+      if (filter === "all" && allDone && packIdx > 0) {
+        cards.push(el("details", { class: "card pack-details" },
+          el("summary", { class: "pack-summary" },
+            el("span", { class: "pack-title" }, pack),
+            el("span", { class: "muted" }, `✓ ${doneCount} из ${allRows.length} сдано`)),
+          el("div", { class: "pack-body" }, rows.map(renderRow))));
+      } else {
+        cards.push(el("section", { class: "card" }, el("h2", {}, pack), rows.map(renderRow)));
+      }
+      packIdx++;
+    }
+    if (!cards.length) {
+      cards.push(el("p", { class: "muted" }, "Все задания сданы."));
+    }
+    listWrap.replaceChildren(...cards);
+  }
+
+  const filterButtons = [
+    ["all", `Все (${tasks.length})`],
+    ["pending", `Несданные (${totalPending})`],
+  ].map(([mode, label]) => el("button", {
+    type: "button",
+    "aria-pressed": String(filter === mode),
+    onclick() {
+      filter = mode;
+      try { localStorage.setItem("ielts:index-filter", mode); } catch {}
+      filterButtons.forEach((btn, i) => btn.setAttribute("aria-pressed", String((i === 0 ? "all" : "pending") === filter)));
+      renderList();
+    },
+  }, label));
+
+  renderList();
   root.replaceChildren(el("main", { class: "page" },
     el("div", { class: "page-head" }, el("h1", {}, "Задания IELTS"),
       el("nav", { class: "head-links" }, el("a", { href: "/?view=tips" }, "Советы"), el("a", { href: "/?view=stats" }, "Прогресс →"))),
-    cards));
+    el("div", { class: "options filter-bar" }, filterButtons),
+    listWrap));
+}
+
+function formatDateTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function showAnswer() {
+  runViewCleanups();
+  document.title = "Сохранённые ответы";
+  const params = new URLSearchParams(location.search);
+  const fileParam = params.get("file");
+  const taskParam = params.get("task");
+  const query = fileParam ? `file=${encodeURIComponent(fileParam)}` : taskParam ? `task=${encodeURIComponent(taskParam)}` : "";
+  const head = el("div", { class: "page-head" }, el("h1", {}, "Сохранённые ответы"), el("a", { href: "/" }, "← К списку"));
+  if (!query) {
+    root.replaceChildren(el("main", { class: "page" }, head, el("p", { class: "muted" }, "Не указан файл ответа.")));
+    return;
+  }
+  const response = await fetch(`/api/answer?${query}`);
+  if (!response.ok) {
+    root.replaceChildren(el("main", { class: "page" }, head, el("p", { class: "muted" }, "Файл ответа не найден.")));
+    return;
+  }
+  const { file, data, attempts = [] } = await response.json();
+  if (!file || !data) {
+    root.replaceChildren(el("main", { class: "page" }, head, el("p", { class: "muted" }, "По этому заданию ещё нет сданных ответов.")));
+    return;
+  }
+
+  document.title = `Ответы: ${data.title || file}`;
+  const attemptTabs = attempts.length > 1
+    ? el("nav", { class: "tabs" }, attempts.map((name, i) =>
+      el("a", {
+        href: `/?view=answer&file=${encodeURIComponent(name)}`,
+        "aria-current": name === file ? "page" : "false",
+      }, `Попытка ${i + 1} · ${ru(name.slice(0, 10))}`)))
+    : "";
+
+  const metaParts = [];
+  if (data.finished_at) metaParts.push(`сдано ${formatDateTime(data.finished_at)}`);
+  if (data.minutes) {
+    metaParts.push(`${data.minutes} мин`);
+  } else if (data.started_at && data.finished_at) {
+    const mins = Math.max(1, Math.round((new Date(data.finished_at) - new Date(data.started_at)) / 60000));
+    if (mins < 600) metaParts.push(`~${mins} мин`);
+  }
+  if (data.timed_out) metaParts.push("автосдача по таймеру");
+
+  const blocks = [];
+  if (data.kind === "lesson") {
+    for (const step of data.steps || []) {
+      const items = (step.fields || []).map((field) => {
+        const val = field.value;
+        let rendered;
+        if (typeof val === "boolean") {
+          rendered = el("span", { class: val ? "linked-done" : "muted" }, val ? "✓ Сделано" : "○ Не отмечено");
+        } else if (typeof val === "string" && /\.(webm|m4a|ogg|mp3|wav)$/i.test(val)) {
+          rendered = el("div", {},
+            el("div", { class: "muted" }, `speaking/audio/${val}`),
+            el("audio", { controls: true, preload: "metadata", src: `/audio/${encodeURIComponent(val)}` }));
+        } else if (typeof val === "string" && (val.includes("\n") || val.length > 80)) {
+          rendered = el("div", {},
+            el("pre", { class: "essay-text" }, val),
+            el("div", { class: "count" }, `Слов: ${countWords(val)}`));
+        } else {
+          rendered = el("div", {}, String(val ?? "").trim() || el("span", { class: "muted" }, "—"));
+        }
+
+        const extra = [];
+        if (field.suggested !== undefined) {
+          if (field.confirmed === true) extra.push(el("span", { class: "badge badge-confirmed" }, "подтверждено"));
+          else if (field.confirmed === false && field.suggested) extra.push(el("span", { class: "badge badge-suggested" }, "предположение агента"));
+          if (field.suggested && field.suggested !== val) {
+            extra.push(el("span", { class: "muted" }, ` (было предложено: ${field.suggested})`));
+          }
+        }
+        return el("div", { class: "answer-item" },
+          el("div", { class: "field-label" },
+            el("strong", {}, field.label || field.key), " ", ...extra,
+            field.note ? el("span", { class: "muted" }, ` · ${field.note}`) : ""),
+          rendered,
+          field.comment ? el("div", { class: "muted" }, `Комментарий: ${field.comment}`) : "");
+      });
+      blocks.push(el("section", { class: "card" },
+        el("h2", {}, step.title),
+        items.length ? items : el("p", { class: "muted" }, "На этом шаге не было полей.")));
+    }
+  } else {
+    const flaggedSet = new Set(data.flagged || []);
+    if (flaggedSet.size) {
+      blocks.push(el("div", { class: "flagged-bar" },
+        el("span", { class: "muted" }, "Помечены как сомнительные:"),
+        el("strong", {}, [...flaggedSet].join(", "))));
+    }
+    const wordKeys = new Set(Object.keys(data.words || {}));
+    for (const [key, count] of Object.entries(data.words || {})) {
+      blocks.push(el("section", { class: "card" },
+        el("div", { class: "group-head" }, el("h2", {}, key), el("span", { class: "muted" }, `Слов: ${count}`)),
+        el("pre", { class: "essay-text" }, data.answers?.[key] || "")));
+    }
+    const shortRows = Object.entries(data.answers || {})
+      .filter(([key]) => !wordKeys.has(key))
+      .map(([key, val]) => [
+        key,
+        String(val || "").trim() || "—",
+        flaggedSet.has(key) ? "⚑ сомневаюсь" : "",
+      ]);
+    if (shortRows.length) {
+      const hasFlags = flaggedSet.size > 0;
+      blocks.push(el("section", { class: "card" },
+        el("h2", {}, "Ответы"),
+        table(
+          hasFlags ? ["№", "Ответ", "Пометка"] : ["№", "Ответ"],
+          hasFlags ? shortRows : shortRows.map(([k, v]) => [k, v]),
+        )));
+    }
+  }
+
+  root.replaceChildren(el("main", { class: "page" },
+    el("div", { class: "page-head" },
+      el("h1", {}, data.title || file),
+      el("nav", { class: "head-links" },
+        data.id ? el("a", { href: `/?id=${encodeURIComponent(data.id)}` }, "Открыть задание") : "",
+        el("a", { href: "/" }, "← К списку"))),
+    el("p", { class: "muted" }, [
+      `Файл: answers/${file} (только чтение)`,
+      data.source || "",
+      metaParts.join(" · "),
+    ].filter(Boolean).join(" · ")),
+    attemptTabs,
+    blocks));
 }
 
 const ru = (iso) => iso ? iso.slice(8, 10) + "." + iso.slice(5, 7) : "";
@@ -821,7 +1011,8 @@ function showDone(task, state) {
     el("h1", {}, "Ответы сохранены"),
     el("div", { class: "card" },
       el("p", {}, `Файл: answers/${state.file}`),
-      el("p", {}, "Напиши в чате «проверь».")),
+      el("p", {}, "Напиши в чате «проверь»."),
+      state.file ? el("p", {}, el("a", { href: `/?view=answer&file=${encodeURIComponent(state.file)}` }, "Посмотреть сохранённые ответы →")) : ""),
     el("p", {}, el("a", { href: "/" }, "← К списку")),
     el("button", {
       onclick() {
@@ -1742,6 +1933,7 @@ async function main() {
   const params = new URLSearchParams(location.search);
   if (params.get("view") === "stats") return showStats();
   if (params.get("view") === "tips") return showTips();
+  if (params.get("view") === "answer") return showAnswer();
   const id = params.get("id");
   if (!id) return showIndex();
   const response = await fetch(`/api/task?id=${encodeURIComponent(id)}`);

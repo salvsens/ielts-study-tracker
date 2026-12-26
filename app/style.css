@@ -167,6 +167,26 @@ th { color: var(--muted); font-weight: 600; }
   padding: 10px 0;
 }
 .task-row:first-of-type { border-top: 0; }
+.task-meta { flex: none; font-size: 14px; }
+.filter-bar { margin: 12px 0 4px; }
+.pack-details { padding: 0; }
+.pack-summary {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  list-style: none;
+  padding: 14px 16px;
+}
+.pack-summary::-webkit-details-marker { display: none; }
+.pack-title { font-size: 16px; font-weight: 600; }
+.pack-title::before { color: var(--muted); content: "▸ "; }
+.pack-details[open] .pack-title::before { content: "▾ "; }
+.pack-body { border-top: 1px solid var(--line); padding: 0 16px 8px; }
+.answer-item { border-top: 1px solid var(--line); padding: 10px 0; }
+.answer-item:first-of-type { border-top: 0; padding-top: 0; }
+.answer-item audio { margin-top: 6px; width: 100%; }
 
 .work { display: flex; flex-direction: column; height: 100vh; }
 
