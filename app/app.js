@@ -68,9 +68,22 @@ function formatTime(ms) {
 let pdfLibrary = null;
 const pdfCache = new Map();
 let viewCleanups = [];
+const unloadGuards = new Set();
+
+window.addEventListener("beforeunload", (event) => {
+  if ([...unloadGuards].some((check) => check())) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
 
 function onViewCleanup(fn) {
   viewCleanups.push(fn);
+}
+
+function addUnloadGuard(check) {
+  unloadGuards.add(check);
+  onViewCleanup(() => unloadGuards.delete(check));
 }
 
 function runViewCleanups() {
@@ -733,32 +746,65 @@ function rules(task) {
 }
 
 function showStart(task, state) {
-  let files = [];
+  runViewCleanups();
+  const presetAudio = task.skill === "listening" && Array.isArray(task.audio) && task.audio.length ? task.audio : [];
+  let sources = presetAudio.map((name) => ({ label: name.split("/").pop(), url: `/audio/${encodeURIComponent(name)}` }));
   const start = el("button", {
     class: "primary",
-    disabled: task.skill === "listening",
+    disabled: task.skill === "listening" && !sources.length,
     onclick() {
       state.startedAt = new Date().toISOString();
       if (task.skill === "listening") state.audioStarted = true;
       else state.deadline = Date.now() + task.minutes * 60000;
       saveState(task.id, state);
-      showWork(task, state, files);
+      showWork(task, state, sources);
     },
   }, "Начать");
 
-  const list = el("ol", { class: "muted" });
-  const picker = task.skill === "listening" && el("p", {},
-    el("label", {}, "Выбери файлы записи этого теста: ",
-      el("input", {
-        type: "file",
-        accept: "audio/*",
-        multiple: true,
-        onchange(event) {
-          files = [...event.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-          list.replaceChildren(...files.map((file) => el("li", {}, file.name)));
-          start.disabled = !files.length;
-        },
-      })));
+  const audioStatus = el("p", { class: "muted", hidden: true });
+  const list = el("ol", { class: "muted" }, sources.map((s) => el("li", {}, s.label)));
+  const fileInput = el("input", {
+    type: "file",
+    accept: "audio/*",
+    multiple: true,
+    onchange(event) {
+      const picked = [...event.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      sources = picked.map((file) => ({ label: file.name, file }));
+      list.replaceChildren(...sources.map((s) => el("li", {}, s.label)));
+      audioStatus.hidden = true;
+      start.disabled = !sources.length;
+    },
+  });
+
+  let audioBlock = "";
+  if (task.skill === "listening") {
+    if (presetAudio.length) {
+      const fallback = el("details", { class: "audio-fallback" },
+        el("summary", {}, "Выбрать файлы вручную"),
+        el("p", {}, el("label", {}, "Файлы записи: ", fileInput)));
+      audioBlock = el("div", { class: "card" },
+        el("p", {}, "Запись подключена автоматически из resources/books/:"),
+        list,
+        audioStatus,
+        fallback);
+      Promise.all(presetAudio.map((name) =>
+        fetch(`/audio/${encodeURIComponent(name)}`, { method: "HEAD" }).then((r) => r.ok).catch(() => false),
+      )).then((checks) => {
+        const missing = presetAudio.filter((_, i) => !checks[i]);
+        if (missing.length && !sources.some((s) => s.file)) {
+          audioStatus.textContent = `Не найдено в resources/books/: ${missing.join(", ")}. Выбери файлы вручную ниже.`;
+          audioStatus.className = "notice";
+          audioStatus.hidden = false;
+          fallback.open = true;
+          start.disabled = true;
+        }
+      });
+    } else {
+      audioBlock = el("div", {},
+        el("p", {}, el("label", {}, "Выбери файлы записи этого теста: ", fileInput)),
+        list);
+    }
+  }
 
   root.replaceChildren(el("main", { class: "page" },
     el("p", {}, el("a", { href: "/" }, "← К списку")),
@@ -766,7 +812,7 @@ function showStart(task, state) {
     el("p", { class: "muted" }, task.source),
     el("div", { class: "card" }, el("ul", {}, rules(task).map((rule) => el("li", {}, rule)))),
     tipsLinks(task),
-    picker || "", picker ? list : "", start));
+    audioBlock, start));
 }
 
 function showDone(task, state) {
@@ -786,18 +832,22 @@ function showDone(task, state) {
     }, "Пройти заново")));
 }
 
-function showWork(task, state, files = []) {
+function showWork(task, state, sources = []) {
   runViewCleanups();
   document.title = task.title;
+  state.flagged ||= {};
   const timer = el("div", { class: "timer" }, "--:--");
   const notice = el("div", { class: "notice", hidden: true });
   const pdf = createPdfPane(task);
   const controls = [];
+  const questionRows = new Map();
   let finished = false;
   let audio = null;
+  let audioPlaying = false;
   let ticker = null;
 
   const showNotice = (text) => { notice.textContent = text; notice.hidden = false; };
+  const flaggedKeys = () => answerKeys(task).filter((key) => Boolean(state.flagged[key]));
 
   function setAnswer(key, value) {
     state.answers[key] = value;
@@ -813,6 +863,7 @@ function showWork(task, state, files = []) {
     for (const group of task.groups) {
       if (group.type === "essay") words[group.key] = countWords(state.answers[group.key] || "");
     }
+    const flagged = flaggedKeys();
     const payload = {
       id: task.id,
       title: task.title,
@@ -822,6 +873,7 @@ function showWork(task, state, files = []) {
       timed_out: timedOut,
       answers: Object.fromEntries(answerKeys(task).map((key) => [key, state.answers[key] || ""])),
       words,
+      ...(flagged.length ? { flagged } : {}),
     };
     try {
       const response = await fetch("/api/submit", {
@@ -843,6 +895,7 @@ function showWork(task, state, files = []) {
 
   function finish(timedOut) {
     finished = true;
+    audioPlaying = false;
     clearInterval(ticker);
     if (audio) audio.pause();
     controls.forEach((control) => { control.disabled = true; });
@@ -859,8 +912,12 @@ function showWork(task, state, files = []) {
         send(Boolean(state.timedOut));
         return;
       }
-      const blank = answerKeys(task).filter((key) => !state.answers[key]).length;
-      const question = blank ? `Сдать? Без ответа: ${blank}.` : "Сдать?";
+      const blank = answerKeys(task).filter((key) => !String(state.answers[key] || "").trim()).length;
+      const flagged = flaggedKeys().length;
+      const notes = [];
+      if (blank) notes.push(`без ответа: ${blank}`);
+      if (flagged) notes.push(`сомнительных: ${flagged}`);
+      const question = notes.length ? `Сдать? (${notes.join(", ")}).` : "Сдать?";
       if (confirm(question)) finish(false);
     },
   }, "Сдать");
@@ -936,11 +993,55 @@ function showWork(task, state, files = []) {
     return [area, el("div", { class: "group-head" }, count, toggle)];
   }
 
+  const flaggedBar = el("div", { class: "flagged-bar", hidden: true });
+  function renderFlaggedBar() {
+    const list = flaggedKeys();
+    flaggedBar.hidden = !list.length;
+    if (!list.length) return;
+    flaggedBar.replaceChildren(
+      el("span", { class: "muted" }, "Сомневаюсь:"),
+      ...list.map((qKey) => el("button", {
+        type: "button",
+        class: "flag-pill",
+        onclick() {
+          const row = questionRows.get(qKey);
+          row?.scrollIntoView({ block: "center" });
+          row?.querySelector("input, button:not(.flag-btn)")?.focus();
+        },
+      }, qKey)),
+    );
+  }
+
   const groups = task.groups.map((group) => {
     const body = group.type === "essay" ? essay(group) : [];
     if (group.type !== "essay") {
       for (let n = group.from; n <= group.to; n++) {
-        body.push(el("div", { class: "question" }, el("span", { class: "number" }, String(n)), field(String(n), group)));
+        const qKey = String(n);
+        const flagged = Boolean(state.flagged[qKey]);
+        let row;
+        const flagBtn = el("button", {
+          type: "button",
+          class: "flag-btn",
+          "aria-pressed": String(flagged),
+          "aria-label": `Отметить вопрос ${qKey} как сомнительный`,
+          title: "Отметить «сомневаюсь»",
+          onclick() {
+            if (state.flagged[qKey]) delete state.flagged[qKey];
+            else state.flagged[qKey] = true;
+            saveState(task.id, state);
+            const on = Boolean(state.flagged[qKey]);
+            flagBtn.setAttribute("aria-pressed", String(on));
+            row.classList.toggle("flagged", on);
+            renderFlaggedBar();
+          },
+        }, "⚑");
+        controls.push(flagBtn);
+        row = el("div", { class: `question${flagged ? " flagged" : ""}` },
+          el("span", { class: "number" }, qKey),
+          field(qKey, group),
+          flagBtn);
+        questionRows.set(qKey, row);
+        body.push(row);
       }
     }
     return el("section", { class: "group" },
@@ -949,6 +1050,7 @@ function showWork(task, state, files = []) {
         el("button", { type: "button", class: "link-button", onclick: () => pdf.show(group.page) }, `стр. ${group.page}`)),
       body);
   });
+  renderFlaggedBar();
 
   const jumps = (task.jumps || []).map((jump) =>
     el("button", { type: "button", class: "link-button", onclick: () => pdf.show(jump.page) }, jump.label));
@@ -956,21 +1058,43 @@ function showWork(task, state, files = []) {
   const bar = el("div", { class: "bar" },
     el("div", { class: "title" }, task.title));
 
-  if (task.skill === "listening" && files.length) {
+  if (task.skill === "listening" && sources.length) {
     audio = new Audio();
+    audioPlaying = true;
     let index = 0;
+    let currentObjectUrl = null;
+    const revokeCurrent = () => {
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
+        currentObjectUrl = null;
+      }
+    };
     const play = () => {
-      audio.src = URL.createObjectURL(files[index]);
-      audio.play().catch(() => showNotice("Браузер не запустил запись. Проверь файл и начни задание заново."));
+      revokeCurrent();
+      const source = sources[index];
+      if (source.file) {
+        currentObjectUrl = URL.createObjectURL(source.file);
+        audio.src = currentObjectUrl;
+      } else {
+        audio.src = source.url;
+      }
+      audio.play().catch(() => {
+        audioPlaying = false;
+        showNotice("Браузер не запустил запись. Проверь файл и начни задание заново.");
+      });
     };
     audio.addEventListener("ended", () => {
-      URL.revokeObjectURL(audio.src);
+      revokeCurrent();
       index += 1;
-      if (index < files.length) return play();
+      if (index < sources.length) return play();
+      audioPlaying = false;
       state.deadline = Date.now() + task.after_audio_minutes * 60000;
       saveState(task.id, state);
     });
-    audio.addEventListener("error", () => showNotice(`Не удалось воспроизвести файл ${files[index].name}.`));
+    audio.addEventListener("error", () => {
+      audioPlaying = false;
+      showNotice(`Не удалось воспроизвести файл ${sources[index]?.label || ""}.`);
+    });
     const volume = el("input", {
       type: "range", min: 0, max: 1, step: 0.05, value: 1,
       "aria-label": "Громкость",
@@ -978,6 +1102,8 @@ function showWork(task, state, files = []) {
     });
     bar.append(el("label", { class: "volume" }, "Громкость", volume));
     timer.textContent = "Запись";
+    addUnloadGuard(() => !finished && audioPlaying);
+    onViewCleanup(() => { revokeCurrent(); audio.pause(); });
     play();
   } else if (task.skill === "listening" && !state.deadline) {
     timer.textContent = "Запись";
@@ -987,10 +1113,11 @@ function showWork(task, state, files = []) {
   bar.append(timer, submit);
   const aside = el("aside", { class: `answers${task.skill === "writing" ? " wide" : ""}` },
     jumps.length ? el("p", { class: "group-head" }, jumps) : "",
+    flaggedBar,
     groups);
   root.replaceChildren(el("div", { class: "work" }, bar, notice,
     createSplit(pdf.pane, aside, task.skill === "writing" ? "writing" : "test")));
-  onViewCleanup(() => pdf.destroy());
+  onViewCleanup(() => { clearInterval(ticker); pdf.destroy(); });
   pdf.open();
 
   if (state.finishedAt && !state.submitted) {

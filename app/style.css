@@ -227,6 +227,39 @@ th { color: var(--muted); font-weight: 600; }
 
 .question { align-items: center; display: flex; gap: 10px; margin-bottom: 8px; }
 .question .number { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; text-align: right; width: 28px; }
+.question .options { flex: 1; }
+.question.flagged .number { color: var(--warn); font-weight: 700; }
+.flag-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  flex: none;
+  font-size: 14px;
+  opacity: .55;
+  padding: 2px 6px;
+}
+.flag-btn:hover:not(:disabled) { border-color: var(--line); opacity: 1; }
+.flag-btn[aria-pressed="true"] {
+  background: var(--warn-bg);
+  border-color: var(--warn);
+  color: var(--warn);
+  opacity: 1;
+}
+.flagged-bar {
+  align-items: center;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding: 6px 10px;
+}
+.flagged-bar[hidden] { display: none; }
+.flag-pill { font-size: 13px; padding: 2px 8px; }
+.audio-fallback { margin-top: 8px; }
+.audio-fallback summary { color: var(--accent); cursor: pointer; font-size: 14px; }
 .question input[type="text"] {
   background: var(--panel);
   border: 1px solid var(--line);
