@@ -8,6 +8,7 @@
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-zero%20(stdlib)-2ea44f)
 ![Offline First](https://img.shields.io/badge/mode-100%25%20offline-555)
 ![AI Agent Ready](https://img.shields.io/badge/AI%20agents-Codex%20%7C%20Claude%20Code-1d4f7a)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 [Возможности](#возможности) · [Быстрый старт](#быстрый-старт) · [Свой план подготовки](#как-начать-свою-подготовку) · [Работа с AI-агентом](#работа-с-ai-агентом) · [Дополнительные зависимости](#дополнительные-зависимости) · [Структура проекта](#структура-проекта)
 
@@ -223,6 +224,7 @@ python3 scripts/speaking.py speaking/audio/part1.webm speaking/audio/part2.webm 
 
 Если вы планируете хранить свои тексты Writing, журнал занятий и оценки в Git, ведите подготовку в отдельной локальной ветке или приватном репозитории, чтобы личная история не смешалась с публичным шаблоном.
 
-## Сторонние компоненты
+## Лицензия и сторонние компоненты
 
+- Код проекта распространяется под лицензией [MIT](LICENSE).
 - [PDF.js](https://mozilla.github.io/pdf.js/) v4.10.38 (`app/vendor/`) — лицензия [Apache 2.0](app/vendor/LICENSE).
