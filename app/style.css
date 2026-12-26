@@ -20,7 +20,8 @@
   --btn-primary-hover: #332e2a;
   --btn-primary-text: #faf9f6;
 
-  --bar-neutral: rgba(28, 25, 23, 0.22);
+  --bar-neutral: rgba(28, 25, 23, 0.18);
+  --bar-full: rgba(28, 25, 23, 0.34);
   --bar-track: rgba(28, 25, 23, 0.06);
 
   --ok: #15803d;
@@ -56,7 +57,8 @@
     --btn-primary-hover: #ffffff;
     --btn-primary-text: #141415;
 
-    --bar-neutral: rgba(237, 237, 237, 0.22);
+    --bar-neutral: rgba(237, 237, 237, 0.18);
+    --bar-full: rgba(237, 237, 237, 0.34);
     --bar-track: rgba(237, 237, 237, 0.06);
 
     --ok: #4cc38a;
@@ -434,13 +436,15 @@ td.num, th.num {
   transition: opacity 140ms var(--ease), background-color 140ms var(--ease);
   width: 100%;
 }
+.column.full { background: var(--bar-full); }
 .column.accent { background: var(--accent); }
-.column.open { background: var(--accent); opacity: .55; }
+.column.open { background: var(--accent); opacity: .65; }
 .column.empty {
   background: var(--line-strong);
   border-radius: 2px;
   height: 2px !important;
 }
+.column.open.empty { background: var(--accent); opacity: .85; }
 .bar-slot:hover .column { opacity: .88; }
 .bar-label {
   color: var(--muted);
@@ -508,7 +512,7 @@ td.num, th.num {
   border-radius: 8px;
   font-size: 14px;
   min-height: 36px;
-  min-width: 220px;
+  min-width: 240px;
   padding: 6px 12px;
   transition: border-color 140ms var(--ease);
 }

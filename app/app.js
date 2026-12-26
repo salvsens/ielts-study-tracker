@@ -14,6 +14,63 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+const ICONS = {
+  book: "M2 3.5h4.5A1.5 1.5 0 0 1 8 5v8a1.5 1.5 0 0 0-1.5-1.5H2z M14 3.5H9.5A1.5 1.5 0 0 0 8 5v8a1.5 1.5 0 0 1 1.5-1.5H14z",
+  check: "M3.5 8.5l3 3 6-6.5",
+  circle: "M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11",
+  chevron: "M6 4l4 4-4 4",
+  flag: "M3.5 14V2.5h8.5l-1.5 3.25L12 9H3.5",
+  undo: "M4 6h5.5a3.5 3.5 0 1 1 0 7H6 M6.5 3.5L4 6l2.5 2.5",
+  arrowLeft: "M12.5 8H3.5 M7 4.5L3.5 8 7 11.5",
+  arrowRight: "M3.5 8h9 M9 4.5L12.5 8 9 11.5",
+  mic: "M8 2.5a2 2 0 0 1 2 2v3.5a2 2 0 0 1-4 0V4.5a2 2 0 0 1 2-2z M4.5 8a3.5 3.5 0 0 0 7 0 M8 11.5v2.5 M6 14h4",
+  square: "M4.5 4.5h7v7h-7z",
+};
+
+function icon(name, extraClass = "") {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", extraClass ? `icon ${extraClass}` : "icon");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", ICONS[name] || "");
+  svg.appendChild(path);
+  return svg;
+}
+
+function plural(n, one, few, many) {
+  const abs = Math.abs(n) % 100;
+  const last = abs % 10;
+  if (abs >= 11 && abs <= 19) return `${n} ${many}`;
+  if (last === 1) return `${n} ${one}`;
+  if (last >= 2 && last <= 4) return `${n} ${few}`;
+  return `${n} ${many}`;
+}
+
+function topNav(active, wide = false) {
+  const links = [
+    ["tasks", "/", "Задания"],
+    ["tips", "/?view=tips", "Советы"],
+    ["stats", "/?view=stats", "Прогресс"],
+  ];
+  return el("header", { class: "topnav" },
+    el("div", { class: `topnav-inner${wide ? " wide" : ""}` },
+      el("a", { class: "brand", href: "/" },
+        icon("book"),
+        el("span", {}, "IELTS"),
+        el("span", { class: "brand-tag" }, "Academic")),
+      el("nav", { class: "nav-links", "aria-label": "Разделы" }, links.map(([id, href, label]) =>
+        el("a", { href, "aria-current": active === id ? "page" : "false" }, label)))));
+}
+
+function renderPage(active, wide, ...children) {
+  root.replaceChildren(
+    topNav(active, wide),
+    el("main", { class: `page${wide ? " wide" : ""}` }, ...children));
+}
+
 const stateKey = (id) => `ielts:${id}`;
 
 function loadState(id) {
@@ -404,16 +461,17 @@ function createPdfPane(task) {
       pane.scrollTop = returnScroll;
       returnScroll = current;
     },
-  }, "↩ Назад");
+  }, icon("undo"), "Назад");
 
   pane.append(
     el("div", { class: "pdf-zoom" }, notice, backBtn,
-      el("button", { type: "button", title: "Выделить выбранные слова (клавиша H)", onmousedown: e => e.preventDefault(), onclick: markText }, "Выделить текст"),
+      el("button", { type: "button", title: "Выделить выбранные слова (клавиша H)", onmousedown: e => e.preventDefault(), onclick: markText },
+        "Выделить", el("kbd", {}, "H")),
       el("button", { type: "button", "aria-pressed": "false", onclick(event) {
         areaMode = !areaMode;
         pane.classList.toggle("area-mode", areaMode);
         event.currentTarget.setAttribute("aria-pressed", String(areaMode));
-        notice.textContent = areaMode ? "Обведи фрагмент" : "";
+        notice.textContent = areaMode ? "Обведи фрагмент мышью" : "";
       } }, "Область"),
       el("button", { type: "button", title: "Снять последнюю пометку (Alt+клик по пометке — удалить конкретную)", onclick() {
         const top = pane.getBoundingClientRect().top;
@@ -470,14 +528,15 @@ function createPdfPane(task) {
 
 async function showIndex() {
   runViewCleanups();
-  document.title = "Задания IELTS";
+  document.title = "Задания · IELTS";
   const tasks = await (await fetch("/api/tasks")).json();
   const packs = new Map();
   for (const task of tasks) {
     if (!packs.has(task.pack)) packs.set(task.pack, []);
     packs.get(task.pack).push(task);
   }
-  const totalPending = tasks.filter((t) => !t.done.length).length;
+  const studyTasks = tasks.filter((t) => !t.id.startsWith("demo-"));
+  const totalPending = studyTasks.filter((t) => !t.done.length).length;
   let filter = "all";
   try {
     if (localStorage.getItem("ielts:index-filter") === "pending") filter = "pending";
@@ -489,7 +548,7 @@ async function showIndex() {
     return el("div", { class: "task-row" },
       el("a", { href: `/?id=${task.id}` }, task.title),
       el("span", { class: "muted task-meta" },
-        task.kind === "lesson" ? `занятие · ${task.minutes || 55} мин · ` : "",
+        task.kind === "lesson" ? `${task.minutes || 55} мин · ` : "",
         latest
           ? el("a", { href: `/?view=answer&file=${encodeURIComponent(latest)}`, title: "Открыть сохранённые ответы" }, `сдано: ${task.done.length}`)
           : "не сдано"));
@@ -499,18 +558,21 @@ async function showIndex() {
     const cards = [];
     let packIdx = 0;
     for (const [pack, allRows] of packs) {
-      const rows = filter === "pending" ? allRows.filter((t) => !t.done.length) : allRows;
+      const isDemo = allRows.every((t) => t.id.startsWith("demo-"));
+      const rows = filter === "pending" ? allRows.filter((t) => !t.done.length && !isDemo) : allRows;
       if (!rows.length) {
         packIdx++;
         continue;
       }
       const doneCount = allRows.filter((t) => t.done.length).length;
       const allDone = doneCount === allRows.length;
-      if (filter === "all" && allDone && packIdx > 0) {
+      if (filter === "all" && ((allDone && packIdx > 0) || isDemo)) {
         cards.push(el("details", { class: "card pack-details" },
           el("summary", { class: "pack-summary" },
-            el("span", { class: "pack-title" }, pack),
-            el("span", { class: "muted" }, `✓ ${doneCount} из ${allRows.length} сдано`)),
+            el("span", { class: "pack-title" }, icon("chevron", "pack-chevron"), pack),
+            el("span", { class: "pack-status" },
+              allDone ? icon("check") : "",
+              isDemo ? "демо" : `${doneCount} из ${allRows.length} сдано`)),
           el("div", { class: "pack-body" }, rows.map(renderRow))));
       } else {
         cards.push(el("section", { class: "card" }, el("h2", {}, pack), rows.map(renderRow)));
@@ -518,7 +580,7 @@ async function showIndex() {
       packIdx++;
     }
     if (!cards.length) {
-      cards.push(el("p", { class: "muted" }, "Все задания сданы."));
+      cards.push(el("p", { class: "muted" }, "Все задания сданы"));
     }
     listWrap.replaceChildren(...cards);
   }
@@ -538,11 +600,11 @@ async function showIndex() {
   }, label));
 
   renderList();
-  root.replaceChildren(el("main", { class: "page" },
-    el("div", { class: "page-head" }, el("h1", {}, "Задания IELTS"),
-      el("nav", { class: "head-links" }, el("a", { href: "/?view=tips" }, "Советы"), el("a", { href: "/?view=stats" }, "Прогресс →"))),
-    el("div", { class: "options filter-bar" }, filterButtons),
-    listWrap));
+  renderPage("tasks", false,
+    el("div", { class: "page-head" },
+      el("h1", {}, "Задания"),
+      el("div", { class: "options filter-bar" }, filterButtons)),
+    listWrap);
 }
 
 function formatDateTime(iso) {
@@ -555,24 +617,24 @@ function formatDateTime(iso) {
 
 async function showAnswer() {
   runViewCleanups();
-  document.title = "Сохранённые ответы";
+  document.title = "Сохранённые ответы · IELTS";
   const params = new URLSearchParams(location.search);
   const fileParam = params.get("file");
   const taskParam = params.get("task");
   const query = fileParam ? `file=${encodeURIComponent(fileParam)}` : taskParam ? `task=${encodeURIComponent(taskParam)}` : "";
-  const head = el("div", { class: "page-head" }, el("h1", {}, "Сохранённые ответы"), el("a", { href: "/" }, "← К списку"));
+  const emptyHead = el("div", { class: "page-head" }, el("h1", {}, "Сохранённые ответы"));
   if (!query) {
-    root.replaceChildren(el("main", { class: "page" }, head, el("p", { class: "muted" }, "Не указан файл ответа.")));
+    renderPage("tasks", false, emptyHead, el("p", { class: "muted" }, "Не указан файл ответа"));
     return;
   }
   const response = await fetch(`/api/answer?${query}`);
   if (!response.ok) {
-    root.replaceChildren(el("main", { class: "page" }, head, el("p", { class: "muted" }, "Файл ответа не найден.")));
+    renderPage("tasks", false, emptyHead, el("p", { class: "muted" }, "Файл ответа не найден"));
     return;
   }
   const { file, data, attempts = [] } = await response.json();
   if (!file || !data) {
-    root.replaceChildren(el("main", { class: "page" }, head, el("p", { class: "muted" }, "По этому заданию ещё нет сданных ответов.")));
+    renderPage("tasks", false, emptyHead, el("p", { class: "muted" }, "По этому заданию ещё нет сданных ответов"));
     return;
   }
 
@@ -602,17 +664,19 @@ async function showAnswer() {
         const val = field.value;
         let rendered;
         if (typeof val === "boolean") {
-          rendered = el("span", { class: val ? "linked-done" : "muted" }, val ? "✓ Сделано" : "○ Не отмечено");
+          rendered = val
+            ? el("span", { class: "linked-done" }, icon("check"), "Сделано")
+            : el("span", { class: "muted" }, icon("circle"), " Не отмечено");
         } else if (typeof val === "string" && /\.(webm|m4a|ogg|mp3|wav)$/i.test(val)) {
           rendered = el("div", {},
-            el("div", { class: "muted" }, `speaking/audio/${val}`),
+            el("div", { class: "muted mono" }, `speaking/audio/${val}`),
             el("audio", { controls: true, preload: "metadata", src: `/audio/${encodeURIComponent(val)}` }));
         } else if (typeof val === "string" && (val.includes("\n") || val.length > 80)) {
           rendered = el("div", {},
             el("pre", { class: "essay-text" }, val),
             el("div", { class: "count" }, `Слов: ${countWords(val)}`));
         } else {
-          rendered = el("div", {}, String(val ?? "").trim() || el("span", { class: "muted" }, "—"));
+          rendered = el("div", { class: "answer-value" }, String(val ?? "").trim() || el("span", { class: "muted" }, "—"));
         }
 
         const extra = [];
@@ -631,33 +695,34 @@ async function showAnswer() {
           field.comment ? el("div", { class: "muted" }, `Комментарий: ${field.comment}`) : "");
       });
       blocks.push(el("section", { class: "card" },
-        el("h2", {}, step.title),
-        items.length ? items : el("p", { class: "muted" }, "На этом шаге не было полей.")));
+        el("h2", { class: "answer-card-title" }, step.title),
+        items.length ? items : el("p", { class: "muted" }, "На этом шаге не было полей")));
     }
   } else {
     const flaggedSet = new Set(data.flagged || []);
     if (flaggedSet.size) {
       blocks.push(el("div", { class: "flagged-bar" },
-        el("span", { class: "muted" }, "Помечены как сомнительные:"),
-        el("strong", {}, [...flaggedSet].join(", "))));
+        icon("flag"),
+        el("span", { class: "muted" }, "Сомнительные:"),
+        el("span", { class: "mono" }, [...flaggedSet].join(", "))));
     }
     const wordKeys = new Set(Object.keys(data.words || {}));
     for (const [key, count] of Object.entries(data.words || {})) {
       blocks.push(el("section", { class: "card" },
-        el("div", { class: "group-head" }, el("h2", {}, key), el("span", { class: "muted" }, `Слов: ${count}`)),
+        el("div", { class: "group-head" }, el("h2", {}, key), el("span", { class: "muted mono" }, `Слов: ${count}`)),
         el("pre", { class: "essay-text" }, data.answers?.[key] || "")));
     }
     const shortRows = Object.entries(data.answers || {})
       .filter(([key]) => !wordKeys.has(key))
       .map(([key, val]) => [
-        key,
+        el("span", { class: "mono muted" }, key),
         String(val || "").trim() || "—",
-        flaggedSet.has(key) ? "⚑ сомневаюсь" : "",
+        flaggedSet.has(key) ? el("span", { class: "badge badge-suggested" }, "сомневаюсь") : "",
       ]);
     if (shortRows.length) {
       const hasFlags = flaggedSet.size > 0;
       blocks.push(el("section", { class: "card" },
-        el("h2", {}, "Ответы"),
+        el("h2", { class: "answer-card-title" }, "Ответы"),
         table(
           hasFlags ? ["№", "Ответ", "Пометка"] : ["№", "Ответ"],
           hasFlags ? shortRows : shortRows.map(([k, v]) => [k, v]),
@@ -665,29 +730,27 @@ async function showAnswer() {
     }
   }
 
-  root.replaceChildren(el("main", { class: "page" },
+  renderPage("tasks", false,
     el("div", { class: "page-head" },
       el("h1", {}, data.title || file),
-      el("nav", { class: "head-links" },
-        data.id ? el("a", { href: `/?id=${encodeURIComponent(data.id)}` }, "Открыть задание") : "",
-        el("a", { href: "/" }, "← К списку"))),
-    el("p", { class: "muted" }, [
-      `Файл: answers/${file} (только чтение)`,
-      data.source || "",
-      metaParts.join(" · "),
-    ].filter(Boolean).join(" · ")),
+      data.id ? el("nav", { class: "head-links" }, el("a", { href: `/?id=${encodeURIComponent(data.id)}` }, "Открыть задание", icon("arrowRight"))) : ""),
+    el("p", { class: "page-subtitle" },
+      el("span", { class: "mono" }, `answers/${file}`),
+      " · только чтение",
+      data.source ? ` · ${data.source}` : "",
+      metaParts.length ? ` · ${metaParts.join(" · ")}` : ""),
     attemptTabs,
-    blocks));
+    blocks);
 }
 
 const ru = (iso) => iso ? iso.slice(8, 10) + "." + iso.slice(5, 7) : "";
 const daysUntil = (iso, today) => Math.round((new Date(iso) - new Date(today)) / 86400000);
 const STATUS = { "план": "идёт", "выполнено": "выполнено", "частично": "частично", "пропуск": "пропуск" };
 
-function tile(label, value, note) {
+function tile(label, value, { sub, note } = {}) {
   return el("div", { class: "tile" },
     el("div", { class: "tile-label" }, label),
-    el("div", { class: "tile-value" }, value),
+    el("div", { class: "tile-value" }, value, sub ? el("span", { class: "tile-sub" }, sub) : ""),
     note ? el("div", { class: "tile-note" }, note) : "");
 }
 
@@ -702,7 +765,7 @@ function attachTip(node, text, tip) {
     tip.textContent = text;
     tip.hidden = false;
     const box = node.closest(".chart").getBoundingClientRect();
-    tip.style.left = `${Math.min(event.clientX - box.left + 12, box.width - 220)}px`;
+    tip.style.left = `${Math.min(event.clientX - box.left + 12, box.width - 240)}px`;
     tip.style.top = `${event.clientY - box.top - 40}px`;
   };
   node.addEventListener("mousemove", show);
@@ -720,9 +783,15 @@ function weekChart(weeks) {
   const bars = weeks.map((week) => {
     const status = week.closed ? STATUS[week.status] || week.status : "идёт";
     const text = `Неделя ${week.week} (${ru(week.start)}–${ru(week.end)}): ${week.done} из 3, ${status}`;
-    const bar = el("div", { class: "bar-slot", tabindex: 0, "aria-label": text },
+    const colClass = [
+      "column",
+      week.closed && week.done >= 3 ? "full" : "",
+      !week.closed ? "open" : "",
+      week.done === 0 ? "empty" : "",
+    ].filter(Boolean).join(" ");
+    const bar = el("div", { class: `bar-slot${week.closed ? "" : " current"}`, tabindex: 0, "aria-label": text },
       el("div", { class: "column-area" },
-        el("div", { class: `column${week.closed ? "" : " open"}`, style: `height: ${week.done / 3 * 100}%` })),
+        el("div", { class: colClass, style: `height: ${week.done / 3 * 100}%` })),
       el("div", { class: "bar-label" }, String(week.week)));
     attachTip(bar, text, tip);
     return bar;
@@ -733,14 +802,16 @@ function weekChart(weeks) {
     tip);
 }
 
-// Горизонтальные полосы: сколько разных ошибок по каждому критерию
+// Горизонтальные полосы: один акцент (топ-критерий или активный фильтр), остальные спокойные
 function criterionChart(errors, onPick) {
   const counts = new Map();
   for (const error of errors) counts.set(error.criterion, (counts.get(error.criterion) || 0) + 1);
   const rows = [...counts].sort((a, b) => b[1] - a[1]);
   const max = Math.max(...rows.map((row) => row[1]), 1);
   const tip = el("div", { class: "chart-tip", hidden: true });
-  return el("div", { class: "chart hbars" }, rows.map(([criterion, count]) => {
+  const rowNodes = new Map();
+  const rootChart = el("div", { class: "chart hbars" }, rows.map(([criterion, count], idx) => {
+    const barEl = el("span", { class: `hbar${idx === 0 ? " lead" : ""}`, style: `width: ${count / max * 100}%` });
     const row = el("div", {
       class: `hbar-row${onPick ? " clickable" : ""}`,
       tabindex: 0,
@@ -751,15 +822,24 @@ function criterionChart(errors, onPick) {
       } : {}),
     },
       el("span", { class: "hbar-name" }, criterion),
-      el("span", { class: "hbar-track" }, el("span", { class: "hbar", style: `width: ${count / max * 100}%` })),
+      el("span", { class: "hbar-track" }, barEl),
       el("span", { class: "hbar-value" }, String(count)));
-    attachTip(row, `${criterion}: ${count} разных ошибок${onPick ? " (клик — фильтр)" : ""}`, tip);
+    attachTip(row, `${criterion}: ${plural(count, "ошибка", "ошибки", "ошибок")}${onPick ? " · клик — фильтр" : ""}`, tip);
+    rowNodes.set(criterion, { row, barEl, isLead: idx === 0 });
     return row;
   }), tip);
+  rootChart.setActive = (selected) => {
+    for (const [criterion, { row, barEl, isLead }] of rowNodes) {
+      const isActive = selected === criterion;
+      row.classList.toggle("active", isActive);
+      barEl.classList.toggle("lead", selected === "all" ? isLead : isActive);
+    }
+  };
+  return rootChart;
 }
 
 function buildErrorsSection(allErrors, legend) {
-  if (!allErrors.length) return [el("p", { class: "muted" }, "Ошибок пока не записано.")];
+  if (!allErrors.length) return [el("p", { class: "muted" }, "Ошибок пока не записано")];
   const sorted = [...allErrors].sort((a, b) => b.count - a.count || b.last.localeCompare(a.last));
   const counts = new Map();
   for (const error of sorted) counts.set(error.criterion, (counts.get(error.criterion) || 0) + 1);
@@ -779,6 +859,8 @@ function buildErrorsSection(allErrors, legend) {
     },
   });
 
+  const chart = criterionChart(sorted, (criterion) => selectCriterion(criterion));
+
   const filterButtons = [
     ["all", `Все (${sorted.length})`],
     ...criteria.map(([c, n]) => [c, `${c} (${n})`]),
@@ -794,14 +876,15 @@ function buildErrorsSection(allErrors, legend) {
       const btnVal = i === 0 ? "all" : criteria[i - 1][0];
       btn.setAttribute("aria-pressed", String(btnVal === selected));
     });
+    chart.setActive(selected);
     render();
   }
 
   const search = el("input", {
     type: "search",
     class: "errors-search",
-    placeholder: "Поиск по ошибкам и правилам…",
-    "aria-label": "Поиск по ошибкам и правилам",
+    placeholder: "Поиск ошибок и правил",
+    "aria-label": "Поиск ошибок и правил",
     oninput(event) {
       query = event.target.value.trim().toLowerCase();
       render();
@@ -817,13 +900,19 @@ function buildErrorsSection(allErrors, legend) {
     const limit = selected === "all" && !query && !showAll ? 10 : filtered.length;
     const shown = filtered.slice(0, limit);
     if (!shown.length) {
-      tableWrap.replaceChildren(el("p", { class: "muted" }, "Ничего не найдено."));
+      tableWrap.replaceChildren(el("p", { class: "muted" }, "Ничего не найдено"));
       moreBtn.hidden = true;
       return;
     }
     tableWrap.replaceChildren(table(
       ["Критерий", "Как было", "Как правильно", "Правило", "Раз"],
-      shown.map((e) => [e.criterion, e.wrote, e.right, e.rule || "—", String(e.count)]),
+      shown.map((e) => [
+        el("span", { class: "mono muted" }, e.criterion),
+        e.wrote,
+        e.right,
+        e.rule || "—",
+        el("span", { class: "mono" }, String(e.count)),
+      ]),
     ));
     if (selected === "all" && !query && filtered.length > 10) {
       moreBtn.hidden = false;
@@ -835,7 +924,7 @@ function buildErrorsSection(allErrors, legend) {
 
   render();
   return [
-    criterionChart(sorted, (criterion) => selectCriterion(criterion)),
+    chart,
     el("details", { class: "legend-box" }, el("summary", {}, "Что значат TA, CC, LR, GRA"), legend),
     el("h3", {}, "Журнал ошибок"),
     el("div", { class: "errors-toolbar" },
@@ -848,7 +937,7 @@ function buildErrorsSection(allErrors, legend) {
 
 async function showStats() {
   runViewCleanups();
-  document.title = "Прогресс";
+  document.title = "Прогресс · IELTS";
   const s = await (await fetch("/api/stats")).json();
   const t = s.totals;
   const planEnded = !s.current && t.weeks_closed === t.weeks_total;
@@ -858,29 +947,45 @@ async function showStats() {
     : planEnded ? "План завершён" : `План начнётся ${week.start}`;
 
   const tiles = el("div", { class: "tiles" },
-    tile("Недель пройдено", `${t.weeks_closed} из ${t.weeks_total}`),
+    tile("Недель пройдено", String(t.weeks_closed), { sub: `из ${t.weeks_total}` }),
     tile("Занятий по плану", String(t.sessions_done)),
-    tile("Минут за 4 недели", String(t.minutes_4w), t.minutes_unknown ? `ещё ${t.minutes_unknown} занятие без времени` : `${t.sessions_4w} занятий`),
+    tile("Минут за 4 недели", String(t.minutes_4w), {
+      note: t.minutes_unknown
+        ? `ещё ${plural(t.minutes_unknown, "занятие", "занятия", "занятий")} без времени`
+        : plural(t.sessions_4w, "занятие", "занятия", "занятий"),
+    }),
     tile("Недель без пропуска", String(t.streak)),
     tile("Карточек Anki", String(s.anki_cards)));
 
   const tasks = el("ul", { class: "tasks" }, week.tasks.map((task, i) =>
     el("li", { class: task.done ? "done" : "" },
-      el("span", { class: "mark" }, task.done ? "✓" : "○"),
-      el("span", {}, `Занятие ${i + 1}: ${task.task}`, task.done ? el("span", { class: "muted" }, ` · ${task.done}`) : ""))));
-  if (week.tutor) tasks.append(el("li", { class: week.tutor_done ? "done" : "" }, el("span", { class: "mark" }, week.tutor_done ? "✓" : "○"), el("span", {}, `Репетитор: ${week.tutor}`)));
+      el("span", { class: "mark" }, icon(task.done ? "check" : "circle")),
+      el("span", {}, `Занятие ${i + 1}: ${task.task}`, task.done ? el("span", { class: "muted mono" }, ` · ${task.done}`) : ""))));
+  if (week.tutor) {
+    tasks.append(el("li", { class: week.tutor_done ? "done" : "" },
+      el("span", { class: "mark" }, icon(week.tutor_done ? "check" : "circle")),
+      el("span", {}, `Репетитор: ${week.tutor}`)));
+  }
 
-  const scores = s.scores.length ? table(s.scores[0], s.scores.slice(1)) : el("p", { class: "muted" }, "Нет данных.");
+  const scores = s.scores.length ? table(s.scores[0], s.scores.slice(1)) : el("p", { class: "muted" }, "Нет данных");
   const mocks = s.mocks.length
     ? table(["Дата", "Пробник", "Listening", "Reading", "Writing", "Speaking", "Overall"],
-      s.mocks.map((m) => [m.date, m.label,
-        m.listening_raw ? `${m.listening_raw}/40 · ${m.listening}` : "—",
-        m.reading_raw ? `${m.reading_raw}/40 · ${m.reading}` : "—",
-        m.writing || "—", m.speaking || "—", m.overall || "—"]))
-    : el("p", { class: "muted" }, "Пробников ещё не было.");
+      s.mocks.map((m) => [
+        el("span", { class: "mono muted" }, m.date),
+        m.label,
+        el("span", { class: "mono" }, m.listening_raw ? `${m.listening_raw}/40 · ${m.listening}` : "—"),
+        el("span", { class: "mono" }, m.reading_raw ? `${m.reading_raw}/40 · ${m.reading}` : "—"),
+        el("span", { class: "mono" }, m.writing || "—"),
+        el("span", { class: "mono" }, m.speaking || "—"),
+        el("span", { class: "mono" }, m.overall || "—"),
+      ]))
+    : el("p", { class: "muted" }, "Пробников ещё не было");
   const nextDays = s.next_mock ? daysUntil(s.next_mock.date, s.today) : null;
   const next = s.next_mock
-    ? el("p", { class: "muted" }, `Следующий пробник: ${s.next_mock.label}, ${s.next_mock.date} (${nextDays <= 0 ? "сегодня" : `через ${nextDays} дн.`})`)
+    ? el("p", { class: "muted" },
+      `Следующий пробник: ${s.next_mock.label} · `,
+      el("span", { class: "mono" }, s.next_mock.date),
+      ` (${nextDays <= 0 ? "сегодня" : `через ${plural(nextDays, "день", "дня", "дней")}`})`)
     : "";
 
   const legend = el("dl", { class: "legend" }, [
@@ -894,25 +999,32 @@ async function showStats() {
   const errors = buildErrorsSection(s.errors, legend);
 
   const sessions = s.sessions.length
-    ? table(["Дата", "Занятие", "Что делал", "Мин", "Результат"],
-      s.sessions.map((row) => [row.date, row.session === "extra" ? "доп." : row.session, row.task, row.minutes || "—", row.result || "—"]))
-    : el("p", { class: "muted" }, "Занятий пока нет.");
+    ? table(["Дата", "Слот", "Что делал", "Мин", "Результат"],
+      s.sessions.map((row) => [
+        el("span", { class: "mono muted" }, row.date),
+        el("span", { class: "mono muted" }, row.session === "extra" ? "доп" : row.session),
+        row.task,
+        el("span", { class: "mono" }, row.minutes || "—"),
+        row.result || "—",
+      ]))
+    : el("p", { class: "muted" }, "Занятий пока нет");
 
-  root.replaceChildren(el("main", { class: "page wide" },
-    el("div", { class: "page-head" }, el("h1", {}, "Прогресс"), el("a", { href: "/" }, "← К заданиям")),
-    el("p", { class: "muted" }, `На ${s.today}. Данные из progress/, plan/ и vocab/.`),
+  renderPage("stats", true,
+    el("div", { class: "page-head" }, el("h1", {}, "Прогресс")),
+    el("p", { class: "page-subtitle" },
+      "На ", el("span", { class: "mono" }, s.today), " · данные из progress/, plan/ и vocab/"),
     s.warnings.length ? el("div", { class: "notice" }, s.warnings.map((w) => el("div", {}, w))) : "",
     tiles,
     el("section", { class: "card" }, el("h2", {}, weekTitle),
-      planEnded ? el("p", { class: "muted" }, "Следующую неделю можно добавить в plan/schedule.csv.") : tasks),
+      planEnded ? el("p", { class: "muted" }, "Следующую неделю можно добавить в plan/schedule.csv") : tasks),
     el("section", { class: "card" }, el("h2", {}, "Занятия по неделям"),
-      el("p", { class: "muted" }, "Сколько занятий из трёх сделано. Светлый столбик — неделя ещё идёт."),
+      el("p", { class: "muted" }, "Цель — 3 занятия в неделю · акцент — текущая неделя"),
       weekChart(s.weeks)),
     el("section", { class: "card" }, el("h2", {}, "Баллы и цели"), scores, el("h3", {}, "Пробники"), mocks, next),
-    el("section", { class: "card" }, el("h2", {}, `Ошибки: ${s.errors.length} в журнале`),
-      el("p", { class: "muted" }, "Сколько разных ошибок по каждому критерию."), errors),
+    el("section", { class: "card" }, el("h2", {}, `Ошибки · ${s.errors.length} в журнале`),
+      el("p", { class: "muted" }, "Распределение разных ошибок по критериям"), errors),
     el("section", { class: "card" }, el("h2", {}, "Последние занятия"), sessions),
-    el("p", { class: "muted" }, `Сданных ответов на сайте: ${s.answers}.`)));
+    el("p", { class: "muted mono" }, `Сданных ответов на сайте: ${s.answers}`));
 }
 
 // Небольшой markdown для tips/*.md: заголовки, абзацы, списки, цитаты, таблицы, код
@@ -981,13 +1093,13 @@ function markdown(text) {
 
 async function showTips() {
   runViewCleanups();
-  document.title = "Советы";
+  document.title = "Советы · IELTS";
   const tips = await (await fetch("/api/tips")).json();
   const wanted = new URLSearchParams(location.search).get("f");
   const current = tips.find((tip) => tip.id === wanted) || tips[0];
-  const head = el("div", { class: "page-head" }, el("h1", {}, "Советы"), el("a", { href: "/" }, "← К заданиям"));
+  const head = el("div", { class: "page-head" }, el("h1", {}, "Советы"));
   if (!current) {
-    root.replaceChildren(el("main", { class: "page" }, head, el("p", { class: "muted" }, "В папке tips/ пока нет файлов.")));
+    renderPage("tips", false, head, el("p", { class: "muted" }, "В папке tips/ пока нет файлов"));
     return;
   }
 
@@ -1000,12 +1112,14 @@ async function showTips() {
     el("div", { class: "muted" }, "Разделы"),
     el("ol", {}, sections.map((section) => el("li", {}, el("a", { href: `#${section.id}` }, section.textContent)))));
 
-  root.replaceChildren(el("main", { class: "page" },
+  renderPage("tips", false,
     head,
-    el("p", { class: "muted" }, `Файл tips/${current.id}.md. Пометка «Лично мне» — выводы из моих разборов, агент дополняет их после занятий.`),
+    el("p", { class: "page-subtitle" },
+      el("span", { class: "mono" }, `tips/${current.id}.md`),
+      " · пометка «Лично мне» обновляется после разборов"),
     tabs,
     sections.length > 2 ? contents : "",
-    article));
+    article);
 }
 
 function tipsLinks(task) {
@@ -1089,31 +1203,30 @@ function showStart(task, state) {
     }
   }
 
-  root.replaceChildren(el("main", { class: "page" },
-    el("p", {}, el("a", { href: "/" }, "← К списку")),
-    el("h1", {}, task.title),
-    el("p", { class: "muted" }, task.source),
+  renderPage("tasks", false,
+    el("div", { class: "page-head" }, el("h1", {}, task.title)),
+    el("p", { class: "page-subtitle" }, task.source),
     el("div", { class: "card" }, el("ul", {}, rules(task).map((rule) => el("li", {}, rule)))),
     tipsLinks(task),
-    audioBlock, start));
+    audioBlock, start);
 }
 
 function showDone(task, state) {
   runViewCleanups();
-  root.replaceChildren(el("main", { class: "page" },
-    el("h1", {}, "Ответы сохранены"),
+  renderPage("tasks", false,
+    el("div", { class: "page-head" }, el("h1", {}, "Ответы сохранены")),
     el("div", { class: "card" },
-      el("p", {}, `Файл: answers/${state.file}`),
-      el("p", {}, "Напиши в чате «проверь»."),
-      state.file ? el("p", {}, el("a", { href: `/?view=answer&file=${encodeURIComponent(state.file)}` }, "Посмотреть сохранённые ответы →")) : ""),
-    el("p", {}, el("a", { href: "/" }, "← К списку")),
-    el("button", {
-      onclick() {
-        if (!confirm("Начать это задание заново? Сохранённые ответы останутся в папке answers.")) return;
-        clearState(task.id);
-        showTask(task);
-      },
-    }, "Пройти заново")));
+      el("p", { class: "mono" }, `answers/${state.file}`),
+      el("p", { class: "secondary" }, "Напиши в чате «проверь»"),
+      state.file ? el("p", {}, el("a", { href: `/?view=answer&file=${encodeURIComponent(state.file)}` }, "Посмотреть сохранённые ответы ", icon("arrowRight"))) : ""),
+    el("div", { class: "options" },
+      el("button", {
+        onclick() {
+          if (!confirm("Начать это задание заново? Сохранённые ответы останутся в папке answers.")) return;
+          clearState(task.id);
+          showTask(task);
+        },
+      }, "Пройти заново")));
 }
 
 function showWork(task, state, sources = []) {
@@ -1318,7 +1431,7 @@ function showWork(task, state, sources = []) {
             row.classList.toggle("flagged", on);
             renderFlaggedBar();
           },
-        }, "⚑");
+        }, icon("flag"));
         controls.push(flagBtn);
         row = el("div", { class: `question${flagged ? " flagged" : ""}` },
           el("span", { class: "number" }, qKey),
@@ -1560,7 +1673,9 @@ function audioPlayer(name, onRegister) {
       el("button", { type: "button", onclick: () => jump(-5) }, "−5 с"),
       el("button", { type: "button", onclick: () => jump(5) }, "+5 с"),
       speeds,
-      el("span", { class: "muted player-hint" }, "Пробел — пауза, ←/→ — ±5 с")));
+      el("span", { class: "muted player-hint" },
+        el("kbd", {}, "Пробел"), "пауза",
+        el("kbd", {}, "←"), el("kbd", {}, "→"), "±5 с")));
 }
 
 function lessonFields(task) {
@@ -1573,7 +1688,7 @@ function showPages(pdfName, range, title) {
   const dialog = el("dialog", { class: "pages-dialog", onclose: () => { pdf.destroy(); dialog.remove(); } },
     el("div", { class: "group-head" },
       el("strong", {}, title),
-      el("button", { type: "button", onclick: () => dialog.close() }, "Закрыть (Esc)")),
+      el("button", { type: "button", onclick: () => dialog.close() }, "Закрыть", el("kbd", {}, "Esc"))),
     pdf.pane);
   dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
   document.body.append(dialog);
@@ -1584,11 +1699,12 @@ function showPages(pdfName, range, title) {
 // Запись голоса: файл уходит на сервер в speaking/audio/, в поле — его имя
 function recorder(field, taskId, state, save, recorders) {
   const saved = state.answers[field.key];
-  const status = el("span", { class: "muted" }, saved ? `сохранено: speaking/audio/${saved}` : "");
+  const status = el("span", { class: "muted mono" }, saved ? `speaking/audio/${saved}` : "");
   const face = el("span", { class: "countdown-face" }, "00:00");
   const player = el("audio", { controls: true, hidden: !saved });
   if (saved) player.src = `/audio/${encodeURIComponent(saved)}`;
-  const button = el("button", { type: "button", class: "primary" }, saved ? "Записать заново" : "● Записать");
+  const button = el("button", { type: "button", class: "primary" },
+    icon("mic"), saved ? "Записать заново" : "Записать");
   let media = null;
   let activeStream = null;
   let recTicker = null;
@@ -1619,7 +1735,7 @@ function recorder(field, taskId, state, save, recorders) {
       if (!response.ok) throw new Error(String(response.status));
       const { file } = await response.json();
       save(field.key, file);
-      status.textContent = `сохранено: speaking/audio/${file}`;
+      status.textContent = `speaking/audio/${file}`;
     } catch {
       // Запись не должна пропасть: её можно скачать и положить в папку руками
       status.replaceChildren("не сохранилось на сервер — ",
@@ -1654,14 +1770,14 @@ function recorder(field, taskId, state, save, recorders) {
       media = null;
       if (aborted) return;
       const blob = new Blob(chunks, { type: mime });
-      button.textContent = "Записать заново";
+      button.replaceChildren(icon("mic"), "Записать заново");
       face.classList.remove("over");
       player.src = URL.createObjectURL(blob);
       player.hidden = false;
       upload(blob, mime);
     });
     media.start(1000);
-    button.textContent = "■ Стоп";
+    button.replaceChildren(icon("square"), "Стоп");
     face.classList.add("over");
     status.textContent = "идёт запись";
   });
@@ -1766,17 +1882,16 @@ function summarizeTestAnswer(data) {
 function showLessonStart(task, state) {
   runViewCleanups();
   const total = task.steps.reduce((sum, step) => sum + (step.minutes || 0), 0);
-  root.replaceChildren(el("main", { class: "page" },
-    el("p", {}, el("a", { href: "/" }, "← К списку")),
-    el("h1", {}, task.title),
-    el("p", { class: "muted" }, `${task.pack} · около ${total} мин`),
+  renderPage("tasks", false,
+    el("div", { class: "page-head" }, el("h1", {}, task.title)),
+    el("p", { class: "page-subtitle" }, `${task.pack} · около ${total} мин`),
     task.intro ? el("div", { class: "tips" }, markdown(task.intro)) : "",
     el("div", { class: "card" }, el("ol", { class: "steps-overview" }, task.steps.map((step) =>
-      el("li", {}, step.title, el("span", { class: "muted" }, step.minutes ? ` · ${step.minutes} мин` : ""))))),
+      el("li", {}, step.title, step.minutes ? el("span", { class: "muted mono" }, ` · ${step.minutes} мин`) : "")))),
     el("ul", { class: "muted" },
-      el("li", {}, "Таймеры шагов — подсказка: по нулю прозвучит сигнал, но ничего не сдастся."),
-      el("li", {}, "Всё, что вписываешь, сохраняется в браузере. Можно закрыть страницу и вернуться."),
-      el("li", {}, "В конце — «Отправить», потом написать в чате «проверь».")),
+      el("li", {}, "Таймеры шагов — подсказка: по нулю прозвучит сигнал, но ничего не сдастся"),
+      el("li", {}, "Всё, что вписываешь, сохраняется в браузере"),
+      el("li", {}, "В конце нажми «Отправить» и напиши в чате «проверь»")),
     el("button", {
       class: "primary",
       onclick() {
@@ -1785,7 +1900,7 @@ function showLessonStart(task, state) {
         saveState(task.id, state);
         showLesson(task, state);
       },
-    }, "Начать")));
+    }, "Начать"));
 }
 
 function showLesson(task, state) {
@@ -1949,7 +2064,8 @@ function showLesson(task, state) {
         const viewLink = el("a", { href: `/?view=answer&file=${encodeURIComponent(file)}`, target: "_blank" }, "Посмотреть ответы →");
         if (step.task) {
           statusBox.replaceChildren(el("p", { class: recent ? "linked-done" : "muted" },
-            recent ? `✓ Сдано в этом занятии (${summary}) · ` : `Последняя сдача: ${file.slice(0, 10)} (${summary}) · `,
+            recent ? icon("check") : "",
+            recent ? `Сдано в этом занятии (${summary}) · ` : `Последняя сдача: ${file.slice(0, 10)} (${summary}) · `,
             viewLink));
           if (recent && checks.size === 1) {
             const [[checkKey, checkbox]] = checks;
@@ -1996,12 +2112,14 @@ function showLesson(task, state) {
     (step.fields || []).map((field) => lessonField(field, state, save, openPages, task.id, fieldCtx)),
     minutesField || "",
     el("div", { class: "step-nav" },
-      index ? el("button", { type: "button", onclick: () => go(index - 1) }, "← Назад") : el("span"),
+      index ? el("button", { type: "button", onclick: () => go(index - 1) }, icon("arrowLeft"), "Назад") : el("span"),
       last
         ? el("button", { type: "button", class: "primary", onclick: send }, "Отправить")
-        : el("button", { type: "button", class: "primary", onclick: () => go(index + 1) }, "Дальше →")));
+        : el("button", { type: "button", class: "primary", onclick: () => go(index + 1) }, "Дальше", icon("arrowRight"))));
 
-  const bar = el("div", { class: "bar" }, el("div", { class: "title" }, task.title), el("a", { href: "/" }, "К списку"));
+  const bar = el("div", { class: "bar" },
+    el("a", { href: "/" }, icon("arrowLeft"), "Задания"),
+    el("div", { class: "title" }, task.title));
   if (step.pages) {
     const pdf = createPdfPane({ pdf: step.pdf || task.pdf, page_range: step.pages });
     const aside = el("aside", { class: "answers wide" }, panel);
@@ -2031,7 +2149,7 @@ async function main() {
   if (!id) return showIndex();
   const response = await fetch(`/api/task?id=${encodeURIComponent(id)}`);
   if (!response.ok) {
-    root.replaceChildren(el("main", { class: "page" }, el("p", {}, "Задание не найдено."), el("a", { href: "/" }, "← К списку")));
+    renderPage("tasks", false, el("p", { class: "muted" }, "Задание не найдено"));
     return;
   }
   showTask(await response.json());
