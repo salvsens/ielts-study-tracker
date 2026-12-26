@@ -1149,69 +1149,114 @@ function beep() {
   }
 }
 
-// Обратный отсчёт со звуком в конце; ничего не сдаёт
-function countdown(label, seconds) {
-  let left = seconds * 1000;
-  let end = null;
+// Обратный отсчёт со звуком в конце; ничего не сдаёт, переживает переключение шагов
+function countdown(label, seconds, timerKey, state, taskId) {
+  state.timers ||= {};
+  const saved = state.timers[timerKey];
+  const fullMs = seconds * 1000;
+  let left = saved?.left ?? fullMs;
+  let end = saved?.end ?? null;
+  let done = Boolean(saved?.done);
   let ticker = null;
+
+  const persist = () => {
+    state.timers[timerKey] = { left, end, done };
+    saveState(taskId, state);
+  };
+
   const face = el("span", { class: "countdown-face" }, formatTime(left));
   const button = el("button", { type: "button" }, "Старт");
   const reset = el("button", { type: "button", class: "link-button", hidden: true }, "сбросить");
 
+  const markDone = (withBeep) => {
+    clearInterval(ticker);
+    ticker = null;
+    left = 0;
+    end = null;
+    done = true;
+    face.textContent = "00:00";
+    face.classList.add("over");
+    button.textContent = "Время вышло";
+    button.disabled = true;
+    reset.hidden = false;
+    persist();
+    if (withBeep) beep();
+  };
+
   const tick = () => {
     const now = end - Date.now();
     face.textContent = formatTime(now);
-    if (now <= 0) {
-      clearInterval(ticker);
-      ticker = null;
-      left = 0;
-      face.classList.add("over");
-      button.textContent = "Время вышло";
-      button.disabled = true;
-      beep();
-    }
+    if (now <= 0) markDone(true);
   };
+
+  if (end) {
+    const remaining = end - Date.now();
+    if (remaining <= 0) {
+      markDone(false);
+    } else {
+      left = remaining;
+      face.textContent = formatTime(remaining);
+      button.textContent = "Пауза";
+      reset.hidden = false;
+      ticker = setInterval(tick, 250);
+    }
+  } else if (done) {
+    markDone(false);
+  } else if (left < fullMs) {
+    face.textContent = formatTime(left);
+    button.textContent = "Дальше";
+    reset.hidden = false;
+  }
+
   button.addEventListener("click", () => {
     if (ticker) {
       clearInterval(ticker);
       ticker = null;
-      left = end - Date.now();
+      left = Math.max(0, end - Date.now());
+      end = null;
       button.textContent = "Дальше";
+      persist();
       return;
     }
     end = Date.now() + left;
+    done = false;
     ticker = setInterval(tick, 250);
     button.textContent = "Пауза";
     reset.hidden = false;
+    persist();
   });
+
   reset.addEventListener("click", () => {
     clearInterval(ticker);
     ticker = null;
-    left = seconds * 1000;
+    left = fullMs;
+    end = null;
+    done = false;
     face.textContent = formatTime(left);
     face.classList.remove("over");
     button.textContent = "Старт";
     button.disabled = false;
     reset.hidden = true;
+    delete state.timers[timerKey];
+    saveState(taskId, state);
   });
+
+  onViewCleanup(() => { if (ticker) clearInterval(ticker); });
   return el("div", { class: "countdown" }, el("span", { class: "countdown-label" }, label), face, button, reset);
 }
 
-// Плеер для разбора: пауза, перемотка, назад на 5 секунд, замедление
-function audioPlayer(name) {
-  const audio = el("audio", { controls: true, preload: "auto" });
-  const status = el("span", { class: "muted" }, "загружается…");
-  fetch(`/audio/${encodeURIComponent(name)}`)
-    .then((response) => {
-      if (!response.ok) throw new Error(String(response.status));
-      return response.blob();
-    })
-    .then((blob) => {
-      // Целиком в память: так перемотка работает в любом браузере
-      audio.src = URL.createObjectURL(blob);
-      status.textContent = "";
-    })
+// Плеер для разбора: нативный Range-стриминг, пауза, перемотка ±5 с, замедление и хоткеи
+function audioPlayer(name, onRegister) {
+  const url = `/audio/${encodeURIComponent(name)}`;
+  const audio = el("audio", { controls: true, preload: "metadata", src: url });
+  const status = el("span", { class: "muted" }, "");
+  fetch(url, { method: "HEAD" })
+    .then((response) => { if (!response.ok) status.textContent = "нет файла в resources/books/"; })
     .catch(() => { status.textContent = "нет файла в resources/books/"; });
+  audio.addEventListener("error", () => { status.textContent = "нет файла в resources/books/"; });
+  onViewCleanup(() => { audio.pause(); });
+  onRegister?.(audio);
+
   const speeds = [1, 0.85, 0.7].map((rate) => el("button", {
     type: "button",
     "aria-pressed": String(rate === 1),
@@ -1220,12 +1265,18 @@ function audioPlayer(name) {
       speeds.forEach((other) => other.setAttribute("aria-pressed", String(other === event.currentTarget)));
     },
   }, `×${rate}`));
+  const jump = (delta) => {
+    const target = audio.currentTime + delta;
+    audio.currentTime = Math.max(0, Number.isFinite(audio.duration) ? Math.min(audio.duration, target) : target);
+  };
   return el("div", { class: "player" },
     el("div", { class: "player-name" }, name.split("/").pop(), " ", status),
     audio,
-    el("div", { class: "options" },
-      el("button", { type: "button", onclick: () => { audio.currentTime = Math.max(0, audio.currentTime - 5); } }, "−5 с"),
-      speeds));
+    el("div", { class: "options player-controls" },
+      el("button", { type: "button", onclick: () => jump(-5) }, "−5 с"),
+      el("button", { type: "button", onclick: () => jump(5) }, "+5 с"),
+      speeds,
+      el("span", { class: "muted player-hint" }, "Пробел — пауза, ←/→ — ±5 с")));
 }
 
 function lessonFields(task) {
@@ -1247,7 +1298,7 @@ function showPages(pdfName, range, title) {
 }
 
 // Запись голоса: файл уходит на сервер в speaking/audio/, в поле — его имя
-function recorder(field, taskId, state, save) {
+function recorder(field, taskId, state, save, recorders) {
   const saved = state.answers[field.key];
   const status = el("span", { class: "muted" }, saved ? `сохранено: speaking/audio/${saved}` : "");
   const face = el("span", { class: "countdown-face" }, "00:00");
@@ -1255,6 +1306,25 @@ function recorder(field, taskId, state, save) {
   if (saved) player.src = `/audio/${encodeURIComponent(saved)}`;
   const button = el("button", { type: "button", class: "primary" }, saved ? "Записать заново" : "● Записать");
   let media = null;
+  let activeStream = null;
+  let recTicker = null;
+  let aborted = false;
+
+  const abort = () => {
+    aborted = true;
+    clearInterval(recTicker);
+    if (media && media.state !== "inactive") {
+      try { media.stop(); } catch {}
+    }
+    if (activeStream) {
+      activeStream.getTracks().forEach((track) => track.stop());
+      activeStream = null;
+    }
+    media = null;
+  };
+  recorders?.push({ isRecording: () => Boolean(media), abort });
+  addUnloadGuard(() => Boolean(media));
+  onViewCleanup(() => { abort(); player.pause(); });
 
   async function upload(blob, mime) {
     status.textContent = "сохраняю…";
@@ -1284,18 +1354,22 @@ function recorder(field, taskId, state, save) {
       status.textContent = "Нет доступа к микрофону: разреши его в настройках браузера для localhost.";
       return;
     }
+    aborted = false;
+    activeStream = stream;
     const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported(t));
     media = new MediaRecorder(stream, type ? { mimeType: type } : {});
     const chunks = [];
     const started = Date.now();
-    const ticker = setInterval(() => { face.textContent = formatTime(Date.now() - started); }, 250);
+    recTicker = setInterval(() => { face.textContent = formatTime(Date.now() - started); }, 250);
     media.addEventListener("dataavailable", (event) => chunks.push(event.data));
     media.addEventListener("stop", () => {
-      clearInterval(ticker);
+      clearInterval(recTicker);
       stream.getTracks().forEach((track) => track.stop());
-      const mime = media.mimeType.split(";")[0];
-      const blob = new Blob(chunks, { type: mime });
+      if (activeStream === stream) activeStream = null;
+      const mime = (media?.mimeType || type || "audio/webm").split(";")[0];
       media = null;
+      if (aborted) return;
+      const blob = new Blob(chunks, { type: mime });
       button.textContent = "Записать заново";
       face.classList.remove("over");
       player.src = URL.createObjectURL(blob);
@@ -1314,31 +1388,59 @@ function recorder(field, taskId, state, save) {
     player);
 }
 
-function lessonField(field, state, save, openPages, taskId) {
-  const value = state.answers[field.key] ?? field.value ?? "";
+function lessonField(field, state, save, openPages, taskId, ctx = {}) {
+  const hasAnswer = Object.prototype.hasOwnProperty.call(state.answers, field.key);
+  const value = hasAnswer ? state.answers[field.key] : (field.value ?? "");
   const pagesLink = field.page && openPages
     ? el("button", { type: "button", class: "link-button", onclick: () => openPages([field.page, field.page], `Вопрос ${field.label}`) }, "вопрос")
     : "";
   if (field.type === "heading") return el("h3", { class: "field-heading" }, field.label);
-  if (field.type === "record") return recorder(field, taskId, state, save);
+  if (field.type === "record") return recorder(field, taskId, state, save, ctx.recorders);
   if (field.type === "check") {
-    return el("label", { class: "check" },
-      el("input", { type: "checkbox", checked: Boolean(value), onchange: (event) => save(field.key, event.target.checked) }),
-      field.label);
+    const input = el("input", { type: "checkbox", checked: Boolean(value), onchange: (event) => save(field.key, event.target.checked) });
+    ctx.checks?.set(field.key, input);
+    return el("label", { class: "check" }, input, field.label);
   }
   if (field.type === "choice") {
     const options = field.options || CAUSES;
+    const hasSuggestion = Boolean(field.value);
+    let confirmed = hasAnswer;
+    let selected = value;
+    const badge = hasSuggestion
+      ? el("span", { class: `badge ${confirmed ? "badge-confirmed" : "badge-suggested"}` },
+        confirmed ? "подтверждено" : "предположение агента")
+      : "";
+    const confirmBtn = hasSuggestion && !confirmed
+      ? el("button", { type: "button", class: "link-button confirm-btn", onclick: () => choose(field.value) }, "Подтвердить")
+      : null;
+
     const buttons = options.map((option) => el("button", {
       type: "button",
-      "aria-pressed": String(value === option),
-      onclick() {
-        save(field.key, option);
-        buttons.forEach((other) => other.setAttribute("aria-pressed", String(other.textContent === option)));
-      },
+      class: !confirmed && hasSuggestion && option === field.value ? "suggested" : "",
+      "aria-pressed": String(confirmed && selected === option),
+      onclick: () => choose(option),
     }, option));
+
+    function choose(option) {
+      confirmed = true;
+      selected = option;
+      save(field.key, option);
+      buttons.forEach((other) => {
+        other.classList.remove("suggested");
+        other.setAttribute("aria-pressed", String(other.textContent === option));
+      });
+      if (badge) {
+        badge.className = "badge badge-confirmed";
+        badge.textContent = "подтверждено";
+      }
+      if (confirmBtn) confirmBtn.hidden = true;
+    }
+
     const commentKey = `${field.key}_comment`;
     return el("div", { class: "field" },
-      el("div", { class: "field-label" }, el("strong", {}, field.label), " ", pagesLink, field.note ? el("span", { class: "muted" }, ` · ${field.note}`) : ""),
+      el("div", { class: "field-label" },
+        el("strong", {}, field.label), " ", pagesLink, " ", badge, " ", confirmBtn || "",
+        field.note ? el("span", { class: "muted" }, ` · ${field.note}`) : ""),
       el("div", { class: "options" }, buttons),
       field.comment ? el("input", {
         type: "text",
@@ -1367,7 +1469,18 @@ function lessonField(field, state, save, openPages, taskId) {
     input, multiline ? count : "");
 }
 
+function summarizeTestAnswer(data) {
+  const words = Object.entries(data?.words || {});
+  if (words.length) {
+    return words.map(([k, n]) => `${words.length > 1 ? `${k}: ` : ""}${n} слов`).join(", ");
+  }
+  const entries = Object.entries(data?.answers || {});
+  const filled = entries.filter(([, v]) => String(v).trim()).length;
+  return `${filled} из ${entries.length} ответов`;
+}
+
 function showLessonStart(task, state) {
+  runViewCleanups();
   const total = task.steps.reduce((sum, step) => sum + (step.minutes || 0), 0);
   root.replaceChildren(el("main", { class: "page" },
     el("p", {}, el("a", { href: "/" }, "← К списку")),
@@ -1398,11 +1511,20 @@ function showLesson(task, state) {
   const step = task.steps[index];
   const last = index === task.steps.length - 1;
   const notice = el("div", { class: "notice", hidden: true });
+  const recorders = [];
+  const checks = new Map();
+  const players = [];
+  let activeAudio = null;
+
   const save = (key, value) => {
     state.answers[key] = value;
     saveState(task.id, state);
   };
   const go = (next) => {
+    if (recorders.some((r) => r.isRecording())) {
+      if (!confirm("Идёт запись голоса. Остановить и перейти на другой шаг? Несохранённая запись пропадёт.")) return;
+      recorders.forEach((r) => r.abort());
+    }
     state.step = next;
     saveState(task.id, state);
     showLesson(task, state);
@@ -1422,8 +1544,13 @@ function showLesson(task, state) {
     }));
 
   async function send() {
+    if (recorders.some((r) => r.isRecording())) {
+      alert("Сначала останови запись голоса и дождись сохранения файла.");
+      return;
+    }
     const fields = lessonFields(task);
-    const value = (field) => state.answers[field.key] ?? field.value ?? "";
+    const hasAnswer = (field) => Object.prototype.hasOwnProperty.call(state.answers, field.key);
+    const value = (field) => (hasAnswer(field) ? state.answers[field.key] : (field.value ?? ""));
     const payload = {
       id: task.id,
       title: task.title,
@@ -1437,14 +1564,18 @@ function showLesson(task, state) {
           key: field.key,
           label: field.label,
           ...(field.note ? { note: field.note } : {}),
-          ...(field.type === "choice" ? { suggested: field.value ?? "" } : {}),
+          ...(field.type === "choice" ? { suggested: field.value ?? "", confirmed: hasAnswer(field) } : {}),
           value: value(field),
           ...(field.comment ? { comment: state.answers[`${field.key}_comment`] || "" } : {}),
         })),
       })),
     };
     const blank = fields.filter((field) => field.type !== "check" && !String(value(field)).trim()).map((field) => field.label);
-    if (!confirm(blank.length ? `Отправить? Пустые поля: ${blank.join(", ")}.` : "Отправить?")) return;
+    const unconfirmed = fields.filter((field) => field.type === "choice" && field.value && !hasAnswer(field)).map((field) => field.label);
+    const notes = [];
+    if (blank.length) notes.push(`пустые поля: ${blank.join(", ")}`);
+    if (unconfirmed.length) notes.push(`не подтверждены причины: ${unconfirmed.join(", ")}`);
+    if (!confirm(notes.length ? `Отправить? (${notes.join("; ")}).` : "Отправить?")) return;
     try {
       const response = await fetch("/api/submit", {
         method: "POST",
@@ -1465,15 +1596,109 @@ function showLesson(task, state) {
   const tabs = el("nav", { class: "step-tabs" }, task.steps.map((s, n) =>
     el("button", { type: "button", "aria-current": n === index ? "step" : "false", onclick: () => go(n) }, `${n + 1}. ${s.title}`)));
   const timers = [
-    step.minutes ? countdown("Шаг", step.minutes * 60) : null,
-    ...(step.timers || []).map((timer) => countdown(timer.label, timer.seconds)),
+    step.minutes ? countdown("Шаг", step.minutes * 60, `s${index}:step`, state, task.id) : null,
+    ...(step.timers || []).map((timer, i) => countdown(timer.label, timer.seconds, `s${index}:t${i}`, state, task.id)),
   ].filter(Boolean);
   const tipsLink = step.tips && el("a", { href: `/?view=tips&f=${step.tips}`, target: "_blank" }, "советы →");
-  const taskLink = step.task && el("p", {}, el("a", { href: `/?id=${step.task}`, target: "_blank" }, "Открыть задание на время →"));
   const openPages = (range, title) => showPages(step.pdf || task.pdf, range, title);
   const questionLinks = (step.questions || []).map((q) =>
     el("button", { type: "button", onclick: () => openPages(q.pages, q.label) }, q.label));
 
+  const registerPlayer = (audio) => {
+    players.push(audio);
+    if (!activeAudio) activeAudio = audio;
+    const setActive = () => { activeAudio = audio; };
+    audio.addEventListener("play", setActive);
+    audio.addEventListener("focus", setActive);
+    audio.addEventListener("click", setActive);
+  };
+
+  if ((step.audio || []).length) {
+    const onPlayerKey = (event) => {
+      if (!activeAudio || isEditableTarget(event.target)) return;
+      if (event.target?.closest?.("dialog[open], .splitter")) return;
+      if (event.code === "Space") {
+        if (event.target?.closest?.("button, a, summary")) return;
+        event.preventDefault();
+        if (activeAudio.paused) activeAudio.play().catch(() => {});
+        else activeAudio.pause();
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        const delta = event.key === "ArrowLeft" ? -5 : 5;
+        const target = activeAudio.currentTime + delta;
+        activeAudio.currentTime = Math.max(0, Number.isFinite(activeAudio.duration) ? Math.min(activeAudio.duration, target) : target);
+      }
+    };
+    document.addEventListener("keydown", onPlayerKey);
+    onViewCleanup(() => document.removeEventListener("keydown", onPlayerKey));
+  }
+
+  let linkedTaskBlock = "";
+  const prevStepTask = !step.task ? [...task.steps.slice(0, index)].reverse().find((s) => s.task)?.task : null;
+  const watchedTaskId = step.task || prevStepTask;
+  if (watchedTaskId) {
+    const statusBox = el("div", { class: "linked-task" });
+    if (step.task) {
+      linkedTaskBlock = el("div", { class: "linked-wrap" },
+        el("p", {}, el("a", { href: `/?id=${step.task}`, target: "_blank" }, "Открыть задание на время →")),
+        statusBox);
+    } else {
+      linkedTaskBlock = statusBox;
+    }
+
+    let alive = true;
+    onViewCleanup(() => { alive = false; });
+
+    const refreshLinked = async () => {
+      try {
+        const res = await fetch(`/api/answer?task=${encodeURIComponent(watchedTaskId)}`);
+        if (!alive || !res.ok) return;
+        const { file, data } = await res.json();
+        if (!alive) return;
+        if (!file || !data) {
+          if (step.task) statusBox.replaceChildren(el("p", { class: "muted" }, "Пока не сдано — статус обновится, когда вернёшься с теста."));
+          else statusBox.replaceChildren();
+          return;
+        }
+        const summary = summarizeTestAnswer(data);
+        const recent = Boolean(state.startedAt && data.finished_at && data.finished_at >= state.startedAt);
+        const viewLink = el("a", { href: `/?view=answer&file=${encodeURIComponent(file)}`, target: "_blank" }, "Посмотреть ответы →");
+        if (step.task) {
+          statusBox.replaceChildren(el("p", { class: recent ? "linked-done" : "muted" },
+            recent ? `✓ Сдано в этом занятии (${summary}) · ` : `Последняя сдача: ${file.slice(0, 10)} (${summary}) · `,
+            viewLink));
+          if (recent && checks.size === 1) {
+            const [[checkKey, checkbox]] = checks;
+            if (!Object.prototype.hasOwnProperty.call(state.answers, checkKey)) {
+              checkbox.checked = true;
+              save(checkKey, true);
+            }
+          }
+        } else {
+          const essays = Object.entries(data.words || {}).map(([k, count]) =>
+            el("div", { class: "essay-preview" },
+              el("div", { class: "muted" }, `${k} (${count} слов):`),
+              el("pre", { class: "essay-text" }, data.answers?.[k] || "")));
+          statusBox.replaceChildren(el("details", { class: "card linked-preview" },
+            el("summary", {}, `Мой сданный тест (${summary})`),
+            el("p", { class: "muted" }, `Файл: answers/${file} · `, viewLink),
+            ...essays));
+        }
+      } catch {}
+    };
+
+    const onFocus = () => { if (document.visibilityState !== "hidden") refreshLinked(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    onViewCleanup(() => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    });
+    // Вызовем после сборки полей, чтобы checks уже был заполнен
+    queueMicrotask(refreshLinked);
+  }
+
+  const fieldCtx = { recorders, checks };
   const panel = el("section", { class: "lesson-step" },
     tabs,
     el("div", { class: "group-head" },
@@ -1482,9 +1707,9 @@ function showLesson(task, state) {
     timers.length ? el("div", { class: "timers" }, timers) : "",
     step.text ? el("div", { class: "tips" }, markdown(step.text)) : "",
     questionLinks.length ? el("div", { class: "options" }, questionLinks) : "",
-    (step.audio || []).map(audioPlayer),
-    taskLink || "",
-    (step.fields || []).map((field) => lessonField(field, state, save, openPages, task.id)),
+    (step.audio || []).map((name) => audioPlayer(name, registerPlayer)),
+    linkedTaskBlock,
+    (step.fields || []).map((field) => lessonField(field, state, save, openPages, task.id, fieldCtx)),
     minutesField || "",
     el("div", { class: "step-nav" },
       index ? el("button", { type: "button", onclick: () => go(index - 1) }, "← Назад") : el("span"),
