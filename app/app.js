@@ -734,23 +734,120 @@ function weekChart(weeks) {
 }
 
 // Горизонтальные полосы: сколько разных ошибок по каждому критерию
-function criterionChart(errors) {
+function criterionChart(errors, onPick) {
   const counts = new Map();
   for (const error of errors) counts.set(error.criterion, (counts.get(error.criterion) || 0) + 1);
   const rows = [...counts].sort((a, b) => b[1] - a[1]);
   const max = Math.max(...rows.map((row) => row[1]), 1);
   const tip = el("div", { class: "chart-tip", hidden: true });
   return el("div", { class: "chart hbars" }, rows.map(([criterion, count]) => {
-    const row = el("div", { class: "hbar-row", tabindex: 0, "aria-label": `${criterion}: ${count}` },
+    const row = el("div", {
+      class: `hbar-row${onPick ? " clickable" : ""}`,
+      tabindex: 0,
+      "aria-label": `${criterion}: ${count}`,
+      ...(onPick ? {
+        onclick: () => onPick(criterion),
+        onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(criterion); } },
+      } : {}),
+    },
       el("span", { class: "hbar-name" }, criterion),
       el("span", { class: "hbar-track" }, el("span", { class: "hbar", style: `width: ${count / max * 100}%` })),
       el("span", { class: "hbar-value" }, String(count)));
-    attachTip(row, `${criterion}: ${count} разных ошибок`, tip);
+    attachTip(row, `${criterion}: ${count} разных ошибок${onPick ? " (клик — фильтр)" : ""}`, tip);
     return row;
   }), tip);
 }
 
+function buildErrorsSection(allErrors, legend) {
+  if (!allErrors.length) return [el("p", { class: "muted" }, "Ошибок пока не записано.")];
+  const sorted = [...allErrors].sort((a, b) => b.count - a.count || b.last.localeCompare(a.last));
+  const counts = new Map();
+  for (const error of sorted) counts.set(error.criterion, (counts.get(error.criterion) || 0) + 1);
+  const criteria = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+
+  let selected = "all";
+  let query = "";
+  let showAll = false;
+
+  const tableWrap = el("div");
+  const moreBtn = el("button", {
+    type: "button",
+    class: "link-button errors-more",
+    onclick() {
+      showAll = !showAll;
+      render();
+    },
+  });
+
+  const filterButtons = [
+    ["all", `Все (${sorted.length})`],
+    ...criteria.map(([c, n]) => [c, `${c} (${n})`]),
+  ].map(([value, label]) => el("button", {
+    type: "button",
+    "aria-pressed": String(value === selected),
+    onclick: () => selectCriterion(value),
+  }, label));
+
+  function selectCriterion(value) {
+    selected = selected === value && value !== "all" ? "all" : value;
+    filterButtons.forEach((btn, i) => {
+      const btnVal = i === 0 ? "all" : criteria[i - 1][0];
+      btn.setAttribute("aria-pressed", String(btnVal === selected));
+    });
+    render();
+  }
+
+  const search = el("input", {
+    type: "search",
+    class: "errors-search",
+    placeholder: "Поиск по ошибкам и правилам…",
+    "aria-label": "Поиск по ошибкам и правилам",
+    oninput(event) {
+      query = event.target.value.trim().toLowerCase();
+      render();
+    },
+  });
+
+  function render() {
+    const filtered = sorted.filter((e) => {
+      if (selected !== "all" && e.criterion !== selected) return false;
+      if (!query) return true;
+      return `${e.criterion} ${e.wrote} ${e.right} ${e.rule}`.toLowerCase().includes(query);
+    });
+    const limit = selected === "all" && !query && !showAll ? 10 : filtered.length;
+    const shown = filtered.slice(0, limit);
+    if (!shown.length) {
+      tableWrap.replaceChildren(el("p", { class: "muted" }, "Ничего не найдено."));
+      moreBtn.hidden = true;
+      return;
+    }
+    tableWrap.replaceChildren(table(
+      ["Критерий", "Как было", "Как правильно", "Правило", "Раз"],
+      shown.map((e) => [e.criterion, e.wrote, e.right, e.rule || "—", String(e.count)]),
+    ));
+    if (selected === "all" && !query && filtered.length > 10) {
+      moreBtn.hidden = false;
+      moreBtn.textContent = showAll ? "Свернуть до топ-10" : `Показать все (${filtered.length})`;
+    } else {
+      moreBtn.hidden = true;
+    }
+  }
+
+  render();
+  return [
+    criterionChart(sorted, (criterion) => selectCriterion(criterion)),
+    el("details", { class: "legend-box" }, el("summary", {}, "Что значат TA, CC, LR, GRA"), legend),
+    el("h3", {}, "Журнал ошибок"),
+    el("div", { class: "errors-toolbar" },
+      el("div", { class: "options" }, filterButtons),
+      search),
+    tableWrap,
+    moreBtn,
+  ];
+}
+
 async function showStats() {
+  runViewCleanups();
   document.title = "Прогресс";
   const s = await (await fetch("/api/stats")).json();
   const t = s.totals;
@@ -781,8 +878,9 @@ async function showStats() {
         m.reading_raw ? `${m.reading_raw}/40 · ${m.reading}` : "—",
         m.writing || "—", m.speaking || "—", m.overall || "—"]))
     : el("p", { class: "muted" }, "Пробников ещё не было.");
+  const nextDays = s.next_mock ? daysUntil(s.next_mock.date, s.today) : null;
   const next = s.next_mock
-    ? el("p", { class: "muted" }, `Следующий пробник: ${s.next_mock.label}, ${s.next_mock.date} (через ${daysUntil(s.next_mock.date, s.today)} дн.)`)
+    ? el("p", { class: "muted" }, `Следующий пробник: ${s.next_mock.label}, ${s.next_mock.date} (${nextDays <= 0 ? "сегодня" : `через ${nextDays} дн.`})`)
     : "";
 
   const legend = el("dl", { class: "legend" }, [
@@ -793,13 +891,7 @@ async function showStats() {
     ["Оформление", "запись чисел и опечатки, в балл отдельно не идёт"],
   ].map(([term, text]) => el("div", {}, el("dt", {}, term), el("dd", {}, text))));
 
-  const top = [...s.errors].sort((a, b) => b.count - a.count || b.last.localeCompare(a.last)).slice(0, 6);
-  const errors = s.errors.length
-    ? [criterionChart(s.errors),
-      el("details", { class: "legend-box" }, el("summary", {}, "Что значат TA, CC, LR, GRA"), legend),
-      el("h3", {}, "Частые ошибки"),
-      table(["Критерий", "Как было", "Как правильно", "Раз"], top.map((e) => [e.criterion, e.wrote, e.right, String(e.count)]))]
-    : [el("p", { class: "muted" }, "Ошибок пока не записано.")];
+  const errors = buildErrorsSection(s.errors, legend);
 
   const sessions = s.sessions.length
     ? table(["Дата", "Занятие", "Что делал", "Мин", "Результат"],
@@ -888,6 +980,7 @@ function markdown(text) {
 }
 
 async function showTips() {
+  runViewCleanups();
   document.title = "Советы";
   const tips = await (await fetch("/api/tips")).json();
   const wanted = new URLSearchParams(location.search).get("f");

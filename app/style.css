@@ -109,10 +109,29 @@ th { color: var(--muted); font-weight: 600; }
 
 .hbars { display: flex; flex-direction: column; gap: 6px; }
 .hbar-row { align-items: center; display: flex; gap: 10px; outline-offset: 2px; }
+.hbar-row.clickable { cursor: pointer; }
+.hbar-row.clickable:hover .hbar-name { color: var(--accent); }
 .hbar-name { flex: none; font-size: 13px; width: 96px; }
 .hbar-track { flex: 1; height: 12px; }
 .hbar { background: var(--accent); border-radius: 0 4px 4px 0; display: block; height: 100%; }
 .hbar-value { color: var(--muted); flex: none; font-size: 13px; font-variant-numeric: tabular-nums; width: 24px; }
+
+.errors-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.errors-search {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-width: 220px;
+  padding: 5px 8px;
+}
+.errors-more { margin-top: 10px; }
 
 .legend-box { margin-top: 12px; }
 .legend-box summary { color: var(--accent); cursor: pointer; font-size: 14px; }
