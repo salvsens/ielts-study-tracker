@@ -1058,6 +1058,14 @@ textarea:focus { border-color: var(--accent); outline: none; }
 }
 .linked-preview { margin: 4px 0; padding: 12px 16px; }
 .linked-preview summary { color: var(--accent); cursor: pointer; font-size: 15px; font-weight: 500; }
+.linked-meta { font-size: 13px; margin: 10px 0 8px; }
+.linked-flagged { margin: 8px 0 12px; }
+.linked-answers {
+  margin-top: 8px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+.linked-answers th, .linked-answers td { padding: 7px 10px; }
 .essay-preview { margin-top: 12px; }
 .essay-text {
   background: var(--raised);

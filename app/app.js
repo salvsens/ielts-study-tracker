@@ -2046,6 +2046,7 @@ function showLesson(task, state) {
     }
 
     let alive = true;
+    let lastRendered = null;
     onViewCleanup(() => { alive = false; });
 
     const refreshLinked = async () => {
@@ -2055,13 +2056,15 @@ function showLesson(task, state) {
         const { file, data } = await res.json();
         if (!alive) return;
         if (!file || !data) {
+          lastRendered = null;
           if (step.task) statusBox.replaceChildren(el("p", { class: "muted" }, "Пока не сдано — статус обновится, когда вернёшься с теста."));
           else statusBox.replaceChildren();
           return;
         }
+        const renderKey = `${file}:${data.finished_at || ""}`;
         const summary = summarizeTestAnswer(data);
         const recent = Boolean(state.startedAt && data.finished_at && data.finished_at >= state.startedAt);
-        const viewLink = el("a", { href: `/?view=answer&file=${encodeURIComponent(file)}`, target: "_blank" }, "Посмотреть ответы →");
+        const viewLink = el("a", { href: `/?view=answer&file=${encodeURIComponent(file)}`, target: "_blank" }, "Открыть в новой вкладке →");
         if (step.task) {
           statusBox.replaceChildren(el("p", { class: recent ? "linked-done" : "muted" },
             recent ? icon("check") : "",
@@ -2075,13 +2078,40 @@ function showLesson(task, state) {
             }
           }
         } else {
+          if (lastRendered === renderKey) return;
+          const wasOpen = Boolean(statusBox.querySelector("details")?.open);
+          lastRendered = renderKey;
+          const flaggedSet = new Set(data.flagged || []);
+          const wordKeys = new Set(Object.keys(data.words || {}));
+          const flaggedBlock = flaggedSet.size
+            ? el("div", { class: "flagged-bar linked-flagged" },
+              icon("flag"),
+              el("span", { class: "muted" }, "Сомнительные:"),
+              el("span", { class: "mono" }, [...flaggedSet].join(", ")))
+            : "";
           const essays = Object.entries(data.words || {}).map(([k, count]) =>
             el("div", { class: "essay-preview" },
               el("div", { class: "muted" }, `${k} (${count} слов):`),
               el("pre", { class: "essay-text" }, data.answers?.[k] || "")));
-          statusBox.replaceChildren(el("details", { class: "card linked-preview" },
+          const shortRows = Object.entries(data.answers || {})
+            .filter(([key]) => !wordKeys.has(key))
+            .map(([key, val]) => [
+              el("span", { class: "mono muted" }, key),
+              String(val || "").trim() || "—",
+              flaggedSet.has(key) ? el("span", { class: "badge badge-suggested" }, "сомневаюсь") : "",
+            ]);
+          const answersBlock = shortRows.length
+            ? el("div", { class: "linked-answers" },
+              table(
+                flaggedSet.size ? ["№", "Ответ", "Пометка"] : ["№", "Ответ"],
+                flaggedSet.size ? shortRows : shortRows.map(([k, v]) => [k, v]),
+              ))
+            : "";
+          statusBox.replaceChildren(el("details", { class: "card linked-preview", open: wasOpen },
             el("summary", {}, `Мой сданный тест (${summary})`),
-            el("p", { class: "muted" }, `Файл: answers/${file} · `, viewLink),
+            el("p", { class: "muted linked-meta" }, el("span", { class: "mono" }, `answers/${file}`), " · ", viewLink),
+            flaggedBlock,
+            answersBlock,
             ...essays));
         }
       } catch {}
